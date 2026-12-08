@@ -1,0 +1,19 @@
+diff --git a/app/auth.py b/app/auth.py
+new file mode 100644
+--- /dev/null
++++ b/app/auth.py
+@@ -0,0 +1,14 @@
++import sqlite3
++import subprocess
++
++DB_PASSWORD = "sup3r-s3cret"
++
++
++def find_user(conn, username):
++    cur = conn.cursor()
++    cur.execute(f"SELECT * FROM users WHERE name = '{username}'")
++    return cur.fetchone()
++
++
++def backup(path):
++    subprocess.run("tar czf backup.tgz " + path, shell=True)
