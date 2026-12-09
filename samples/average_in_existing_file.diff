@@ -1,0 +1,15 @@
+diff --git a/analytics/stats.py b/analytics/stats.py
+index 3b18e51..a9c2f04 100644
+--- a/analytics/stats.py
++++ b/analytics/stats.py
+@@ -8,6 +8,10 @@ class Stats:
+     def total(self, values):
+         return sum(values)
+ 
++    def average(self, values):
++        count = len(values)
++        return self.total(values) / count
++
+     def maximum(self, values):
+         return max(values)
+ 

@@ -22,3 +22,4 @@ class PullRequestResponse(BaseModel):
     diff_analysis: dict
     impact_analysis: dict
     security_analysis: dict
+    ai_review: dict
