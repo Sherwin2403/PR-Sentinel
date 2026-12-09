@@ -52,9 +52,12 @@ def check_account():
     mapper = DependencyMapper()
     graph = mapper.analyze_directory(tmp_path)
 
-    assert "validate_user" in graph["process_payment"]
-    assert "check_account" in graph["validate_user"]
+    assert "sample.py::validate_user" in graph["sample.py::process_payment"]
+    assert "sample.py::check_account" in graph["sample.py::validate_user"]
 
-    affected = mapper.get_affected_functions("check_account")
+    affected = mapper.get_affected_functions("sample.py::check_account")
 
-    assert affected == {"validate_user", "process_payment"}
+    assert affected == {
+        "sample.py::validate_user",
+        "sample.py::process_payment"
+    }
