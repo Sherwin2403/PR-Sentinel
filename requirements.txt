@@ -1,0 +1,2 @@
+# Everything needed for the backend + AI engine.
+-r backend/requirements.txt
