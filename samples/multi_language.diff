@@ -1,0 +1,41 @@
+diff --git a/web/static/cart.js b/web/static/cart.js
+index 1a2b3c4..5d6e7f8 100644
+--- a/web/static/cart.js
++++ b/web/static/cart.js
+@@ -10,3 +10,8 @@ function renderCart(cart) {
+   const list = document.getElementById("cart");
+   list.textContent = "";
++  const avgPrice = cart.total / cart.items.length;
++  const banner = document.getElementById("banner");
++  banner.innerHTML = "Welcome back, " + cart.customerName;
++  const valid = /^[A-Z]{2}\d+$/.test(cart.code);
++  return avgPrice;
+ }
+diff --git a/src/main/java/com/shop/OrderRepository.java b/src/main/java/com/shop/OrderRepository.java
+index 9a8b7c6..1f2e3d4 100644
+--- a/src/main/java/com/shop/OrderRepository.java
++++ b/src/main/java/com/shop/OrderRepository.java
+@@ -20,3 +20,12 @@ public class OrderRepository {
+     public List<Order> findByStatus(String status) throws SQLException {
++        if (status == "ALL") {
++            return findAll();
++        }
++        String sql = "SELECT * FROM orders WHERE status = '" + status + "'";
++        try {
++            return jdbc.query(sql, mapper);
++        } catch (DataAccessException e) {
++        }
++        return Collections.emptyList();
+     }
+ }
+diff --git a/cmd/importer/main.go b/cmd/importer/main.go
+index 4c5d6e7..8f9a0b1 100644
+--- a/cmd/importer/main.go
++++ b/cmd/importer/main.go
+@@ -5,2 +5,6 @@ func main() {
+ 	path := os.Args[1]
++	data, _ := os.ReadFile(path)
++	count, _ := strconv.Atoi(os.Args[2])
++	perItem := len(data) / count
++	fmt.Println(perItem)
+ }

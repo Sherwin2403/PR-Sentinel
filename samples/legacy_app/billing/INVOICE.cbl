@@ -1,0 +1,17 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. INVOICE.
+      * Computes the average line amount for an invoice.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 WS-TOTAL       PIC 9(7)V99 VALUE ZERO.
+       01 WS-LINE-COUNT  PIC 9(4)    VALUE ZERO.
+       01 WS-AVERAGE     PIC 9(7)V99 VALUE ZERO.
+       PROCEDURE DIVISION.
+       1000-MAIN.
+           PERFORM 2000-READ-LINES.
+           DIVIDE WS-TOTAL BY WS-LINE-COUNT GIVING WS-AVERAGE.
+           GO TO 9000-END.
+       2000-READ-LINES.
+           ADD 1 TO WS-LINE-COUNT.
+       9000-END.
+           STOP RUN.
