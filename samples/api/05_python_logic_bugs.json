@@ -1,0 +1,9 @@
+{
+  "repository": "team/pr-sentinel",
+  "pr_number": 15,
+  "title": "Order helpers",
+  "base_branch": "main",
+  "head_branch": "feature/order-helpers",
+  "diff": "diff --git a/shop/orders.py b/shop/orders.py\nnew file mode 100644\n--- /dev/null\n+++ b/shop/orders.py\n@@ -0,0 +1,49 @@\n+import asyncio\n+\n+\n+def sum_items(items):\n+    total = 0\n+    for i in range(len(items) + 1):\n+        total += items[i][\"price\"]\n+    return total\n+\n+\n+def apply_discounts(prices):\n+    total = 0\n+    for p in prices:\n+        total =+ p\n+    return total\n+\n+\n+def customer_name(db, customer_id):\n+    customer = db.find_customer(customer_id)  # returns None when not found\n+    return customer.name.upper()\n+\n+\n+def binary_search(arr, target):\n+    lo, hi = 0, len(arr) - 1\n+    while lo <= hi:\n+        mid = (lo + hi) / 2\n+        if arr[mid] == target:\n+            return mid\n+        if arr[mid] < target:\n+            lo = mid + 1\n+        else:\n+            hi = mid - 1\n+    return -1\n+\n+\n+def factorial(n):\n+    return n * factorial(n - 1)\n+\n+\n+def is_active(order):\n+    return order.status is \"active\"\n+\n+\n+async def fetch_order(client, order_id):\n+    return await client.get(f\"/orders/{order_id}\")\n+\n+\n+async def order_total(client, order_id):\n+    order = fetch_order(client, order_id)\n+    return order[\"total\"]\ndiff --git a/shop/report.py b/shop/report.py\nnew file mode 100644\n--- /dev/null\n+++ b/shop/report.py\n@@ -0,0 +1,12 @@\n+def load_report(path):\n+    f = open(path)\n+    data = f.read()\n+    return data.splitlines()\n+\n+\n+def is_weekend(day):\n+    return day == \"Saturday\" or \"Sunday\"\n+\n+\n+def last_n(items, n):\n+    return items[len(items) - n - 1:]\n",
+  "description": "Bugs only the AI can find"
+}

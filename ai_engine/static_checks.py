@@ -95,6 +95,18 @@ def _guard_exprs(scope: ast.AST, before_line: int) -> set[str]:
     return exprs
 
 
+def _guarded_by_short_circuit(node: ast.AST, parents: dict, keys: set[str]) -> bool:
+    """`b and a / b` / `b != 0 and a / b > 2`: an earlier operand of `and` checks the divisor."""
+    child, cur = node, parents.get(node)
+    while cur is not None and not isinstance(cur, ast.stmt):
+        if isinstance(cur, ast.BoolOp) and isinstance(cur.op, ast.And) and child in cur.values:
+            for earlier in cur.values[:cur.values.index(child)]:
+                if {_src(sub) for sub in ast.walk(earlier)} & keys:
+                    return True
+        child, cur = cur, parents.get(cur)
+    return False
+
+
 def _inside_zero_div_handler(node: ast.AST, parents: dict) -> bool:
     child, cur = node, parents.get(node)
     while cur is not None:
@@ -177,9 +189,11 @@ def _python_findings(tree: ast.AST) -> list[tuple[int, dict]]:
                 )))
                 continue
             scope = _enclosing_scope(node, parents)
+            keys = _divisor_keys(divisor)
             guarded = (
-                _divisor_keys(divisor) & _guard_exprs(scope, node.lineno)
+                keys & _guard_exprs(scope, node.lineno)
                 or _inside_zero_div_handler(node, parents)
+                or _guarded_by_short_circuit(node, parents, keys)
             )
             if not guarded:
                 d = _src(divisor)
@@ -308,6 +322,61 @@ def _try_parse(lines: list[DiffLine]) -> ast.AST | None:
 
 
 # ---------------------------------------------------------------------------
+# Python strings spanning lines (docstrings, prompt templates)
+# ---------------------------------------------------------------------------
+
+TRIPLE_QUOTE = re.compile(r"""[rRbBuUfF]{0,2}(\"\"\"|''')""")
+
+
+def _starts_inside_string(texts: list[str]) -> str | None:
+    """Guess whether a hunk starts in the middle of a triple-quoted string."""
+    code = textwrap.dedent("\n".join(texts))
+    for q in ('"""', "'''"):
+        try:
+            ast.parse(q + code)            # parses only if the hunk began inside a string
+            return q
+        except SyntaxError:
+            pass
+    for line in texts:                     # look at the first triple quote in the hunk
+        m = TRIPLE_QUOTE.search(line)
+        if not m:
+            continue
+        before, after = line[:m.start()].strip(), line[m.end():].strip()
+        if not before and after and not after.endswith(m.group(1)):
+            return None                    # `"""Docstring text`  -> opens a string
+        if not before and not after:
+            return m.group(1)              # a lone `"""` usually closes a docstring
+        if before and not re.search(r"[=(,\[{:]|\breturn\b", before):
+            return m.group(1)              # prose followed by `"""` -> closes a string
+        return None
+    return None
+
+
+def _mask_triple_quoted(texts: list[str]) -> list[str]:
+    """Replace the contents of triple-quoted strings with "" so line rules ignore them."""
+    state = _starts_inside_string(texts)
+    out = []
+    for text in texts:
+        parts, i = [], 0
+        while i <= len(text):
+            if state:
+                j = text.find(state, i)
+                if j == -1:
+                    break                  # the rest of the line is inside the string
+                parts.append('""')
+                i, state = j + 3, None
+            else:
+                m = TRIPLE_QUOTE.search(text, i)
+                if not m:
+                    parts.append(text[i:])
+                    break
+                parts.append(text[i:m.start()])
+                i, state = m.end(), m.group(1)
+        out.append("".join(parts))
+    return out
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
@@ -368,6 +437,10 @@ def run_static_checks(files: list[FileDiff]) -> list[Issue]:
                     covered_by_ast.update(id(l) for l in cand)
 
             texts = [l.content for l in new_side]
+            if f.language == "python":
+                # A hunk that doesn't parse on its own may start or sit inside a
+                # docstring; text in a string is not code.
+                texts = _mask_triple_quoted(texts)
             for idx, line in enumerate(new_side):
                 if line.kind != "added":
                     continue

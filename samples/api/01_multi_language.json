@@ -1,0 +1,9 @@
+{
+  "repository": "team/pr-sentinel",
+  "pr_number": 11,
+  "title": "Cart page, order search and importer",
+  "base_branch": "main",
+  "head_branch": "feature/orders",
+  "diff": "diff --git a/web/static/cart.js b/web/static/cart.js\nindex 1a2b3c4..5d6e7f8 100644\n--- a/web/static/cart.js\n+++ b/web/static/cart.js\n@@ -10,3 +10,8 @@ function renderCart(cart) {\n   const list = document.getElementById(\"cart\");\n   list.textContent = \"\";\n+  const avgPrice = cart.total / cart.items.length;\n+  const banner = document.getElementById(\"banner\");\n+  banner.innerHTML = \"Welcome back, \" + cart.customerName;\n+  const valid = /^[A-Z]{2}\\d+$/.test(cart.code);\n+  return avgPrice;\n }\ndiff --git a/src/main/java/com/shop/OrderRepository.java b/src/main/java/com/shop/OrderRepository.java\nindex 9a8b7c6..1f2e3d4 100644\n--- a/src/main/java/com/shop/OrderRepository.java\n+++ b/src/main/java/com/shop/OrderRepository.java\n@@ -20,3 +20,12 @@ public class OrderRepository {\n     public List<Order> findByStatus(String status) throws SQLException {\n+        if (status == \"ALL\") {\n+            return findAll();\n+        }\n+        String sql = \"SELECT * FROM orders WHERE status = '\" + status + \"'\";\n+        try {\n+            return jdbc.query(sql, mapper);\n+        } catch (DataAccessException e) {\n+        }\n+        return Collections.emptyList();\n     }\n }\ndiff --git a/cmd/importer/main.go b/cmd/importer/main.go\nindex 4c5d6e7..8f9a0b1 100644\n--- a/cmd/importer/main.go\n+++ b/cmd/importer/main.go\n@@ -5,2 +5,6 @@ func main() {\n \tpath := os.Args[1]\n+\tdata, _ := os.ReadFile(path)\n+\tcount, _ := strconv.Atoi(os.Args[2])\n+\tperItem := len(data) / count\n+\tfmt.Println(perItem)\n }\n",
+  "description": "Java + JavaScript + Go in one PR"
+}

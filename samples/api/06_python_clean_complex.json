@@ -1,0 +1,9 @@
+{
+  "repository": "team/pr-sentinel",
+  "pr_number": 16,
+  "title": "Inventory class",
+  "base_branch": "main",
+  "head_branch": "feature/inventory",
+  "diff": "diff --git a/shop/inventory.py b/shop/inventory.py\nnew file mode 100644\n--- /dev/null\n+++ b/shop/inventory.py\n@@ -0,0 +1,38 @@\n+from __future__ import annotations\n+\n+import bisect\n+from dataclasses import dataclass, field\n+\n+\n+@dataclass(order=True)\n+class Item:\n+    sku: str\n+    quantity: int = 0\n+    tags: list[str] = field(default_factory=list)\n+\n+\n+class Inventory:\n+    def __init__(self) -> None:\n+        self._items: list[Item] = []\n+\n+    def add(self, item: Item) -> None:\n+        bisect.insort(self._items, item)\n+\n+    def find(self, sku: str) -> Item | None:\n+        i = bisect.bisect_left(self._items, Item(sku))\n+        if i < len(self._items) and self._items[i].sku == sku:\n+            return self._items[i]\n+        return None\n+\n+    def average_quantity(self) -> float:\n+        if not self._items:\n+            return 0.0\n+        return sum(item.quantity for item in self._items) / len(self._items)\n+\n+    def low_stock(self, threshold: int = 5) -> list[str]:\n+        return [item.sku for item in self._items if item.quantity < threshold]\n+\n+    def __len__(self) -> int:\n+        return len(self._items)\n+\n+    def __contains__(self, sku: str) -> bool:\n+        return self.find(sku) is not None\n",
+  "description": "Correct code: expect no issues"
+}

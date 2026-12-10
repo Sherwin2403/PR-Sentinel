@@ -1,0 +1,9 @@
+{
+  "repository": "team/pr-sentinel",
+  "pr_number": 13,
+  "title": "Monthly regional report",
+  "base_branch": "main",
+  "head_branch": "legacy/reports",
+  "diff": "--- reports/monthly.py\t2024-03-01 09:12:44.000000000 +0000\n+++ reports/monthly.py\t2024-03-08 17:40:02.000000000 +0000\n@@ -12,3 +12,11 @@\n def build_report(rows):\n     totals = {}\n+    for row in rows:\n+        if totals.has_key(row[\"region\"]):\n+            totals[row[\"region\"]] += row[\"amount\"]\n+        else:\n+            totals[row[\"region\"]] = row[\"amount\"]\n+    grand_total = sum(totals.values())\n+    for region, amount in totals.iteritems():\n+        print \"%s: %d (%d%%)\" % (region, amount, amount * 100 / grand_total)\n     return totals\n",
+  "description": "Plain diff -u output, Python 2 code"
+}

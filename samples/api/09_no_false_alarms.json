@@ -1,0 +1,8 @@
+{
+  "repository": "team/pr-sentinel",
+  "pr_number": 19,
+  "title": "Paths, regexes and guarded maths",
+  "base_branch": "main",
+  "head_branch": "feature/safe-code",
+  "diff": "diff --git a/app/files.py b/app/files.py\n--- /dev/null\n+++ b/app/files.py\n@@ -0,0 +1,6 @@\n+from pathlib import Path\n+BASE_DIR = Path(__file__).parent\n+def report_path(name):\n+    return BASE_DIR / \"reports\" / name\n+def share(part, whole):\n+    return part / whole if whole else 0.0\ndiff --git a/web/validate.js b/web/validate.js\n--- /dev/null\n+++ b/web/validate.js\n@@ -0,0 +1,3 @@\n+export function isCode(s) {\n+  return /^[A-Z]{2}\\/\\d+$/.test(s);\n+}\ndiff --git a/src/Stats.java b/src/Stats.java\n--- /dev/null\n+++ b/src/Stats.java\n@@ -0,0 +1,4 @@\n+static double avg(int total, int n) {\n+    if (n == 0) return 0;\n+    return (double) total / n;\n+}\n"
+}

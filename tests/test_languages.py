@@ -339,3 +339,30 @@ def test_model_size_parsing():
     assert model.model_size_billions("qwen2.5-coder:14b") == 14
     assert model.model_size_billions("qwen2.5-coder:1.5b-instruct") == 1.5
     assert model.model_size_billions("custom-model:latest") is None
+
+
+# ------------------------------------------------------------ false alarms found in our own code
+
+def hunk_rules(lines, start=40):
+    """A hunk from the middle of a file: it doesn't parse on its own."""
+    from ai_engine.static_checks import run_static_checks
+    body = "\n".join("+" + l for l in lines)
+    diff = (f"diff --git a/m.py b/m.py\n--- a/m.py\n+++ b/m.py\n"
+            f"@@ -{start},1 +{start},{len(lines) + 1} @@\n         x = 1\n{body}\n")
+    return [(i.line - start, i.rule) for i in run_static_checks(parse_diff(diff))]
+
+
+def test_text_inside_docstring_is_not_code():
+    rules = hunk_rules(["    Lesson: code like ``return a / b`` confuses small models.",
+                        '    """', "    return total / count"])
+    assert rules == [(3, "unguarded-division")]   # only the real code after the docstring
+
+
+def test_one_line_raw_string_is_not_code():
+    assert hunk_rules(['        PATTERN = r"""(<>|^\\s*print\\s+["\'\\w])"""']) == []
+
+
+def test_short_circuit_guard():
+    assert hunk_rules(["        return bool(a and b) and len(a) / min(len(a), len(b))"]) == []
+    assert "unguarded-division" not in py_rules("def f(a, b):\n    return b and a / b")
+    assert "unguarded-division" in py_rules("def f(a, b):\n    return a and a / b")

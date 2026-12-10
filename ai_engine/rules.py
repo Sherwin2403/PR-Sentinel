@@ -273,6 +273,9 @@ REGEX_LITERAL = re.compile(
     r"(?:(?<=[=(,:!&|?{};\[~])|(?<=\breturn)|(?<=\btypeof)|(?<=\bsplit)|(?<=^))\s*/(?![/*\s])(?:\\.|[^/\n])+/[a-z]*")
 GUARD_WORDS = re.compile(
     r"\b(if|while|assert|guard|require|unless|catch|except|when|ON\s+SIZE\s+ERROR)\b|\?", I)
+SHORT_CIRCUIT = re.compile(r"\band\b|&&|\bAndAlso\b", I)
+DIVISOR_FUNCS = {"len", "size", "count", "length", "strlen", "sizeof", "min", "max", "abs",
+                 "float", "int", "double", "math", "self", "this"}
 ZERO_WORDS = re.compile(r"(\b0\b|\bZEROE?S?\b|\bnull\b|\bnil\b|\bNone\b|>\s*\d|len|size|length|empty|SIZE\s+ERROR)", I)
 
 
@@ -289,17 +292,18 @@ def _division_findings(language: str, lines: list[str], idx: int) -> list[dict]:
         divisor = divisor.rstrip("!")      # `b!==c` / Kotlin `b!!`: keep only the name
         if re.fullmatch(r"[\d.]+", divisor):
             continue
-        name = divisor
-        if re.match(r"(len|size|count|length|strlen|sizeof)\s*\(", divisor, I):
-            name = re.sub(r"^\w+\s*\(|\)$", "", divisor)
-        name = re.split(r"[.(\[]", name.lstrip("$"))[0] or divisor
-        name_re = re.compile(rf"(?<![\w-]){re.escape(name)}(?![\w-])", I)
+        # Every variable in the divisor counts: `/ min(len(a), len(b))` is guarded by a check on a or b.
+        names = [n for n in re.findall(r"[A-Za-z_][\w-]*", divisor.lstrip("$")) if n.lower() not in DIVISOR_FUNCS]
+        names = names or [divisor]
+        name_re = re.compile("|".join(rf"(?<![\w-]){re.escape(n)}(?![\w-])" for n in names), I)
 
         # A guard must mention the divisor: before the division on this line
         # (e.g. `b != 0 ? a / b : 0`), or on one of the previous lines.
         prefix = code[:pos]
-        window = [code_only(l, language) for l in lines[max(0, idx - 15):idx]] + [prefix]
-        guarded = any(GUARD_WORDS.search(w) and name_re.search(w) for w in window)
+        window = [code_only(l, language) for l in lines[max(0, idx - 15):idx]]
+        guarded = any(GUARD_WORDS.search(w) and name_re.search(w) for w in window) or bool(
+            # same line, before the division: `b != 0 ? a / b`, `b and a / b`, `b && a / b`
+            (GUARD_WORDS.search(prefix) or SHORT_CIRCUIT.search(prefix)) and name_re.search(prefix))
         if language == "cobol" and not guarded:
             guarded = _cobol_statement_has_size_error(language, lines, idx)
         if guarded:
