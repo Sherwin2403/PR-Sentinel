@@ -7,8 +7,9 @@ misses something like an unguarded division. The LLM then adds explanation
 and finds the issues no rule covers.
 
 Python code is analysed with the ``ast`` module (precise, understands
-guards such as ``if b == 0: raise``). Other languages, and Python snippets
-that don't parse on their own, fall back to line-based patterns.
+guards such as ``if b == 0: raise``). Every language, including Python, also
+goes through the line-based rule packs in ``rules.py``; for Python they catch
+what the AST pass can't see (e.g. Python 2 code that doesn't parse on Python 3).
 """
 
 from __future__ import annotations
@@ -18,6 +19,8 @@ import re
 import textwrap
 
 from .diff_parser import DiffLine, FileDiff
+from .languages import is_test_path
+from .rules import line_findings
 from .schemas import Issue
 
 # ---------------------------------------------------------------------------
@@ -92,6 +95,18 @@ def _guard_exprs(scope: ast.AST, before_line: int) -> set[str]:
     return exprs
 
 
+def _guarded_by_short_circuit(node: ast.AST, parents: dict, keys: set[str]) -> bool:
+    """`b and a / b` / `b != 0 and a / b > 2`: an earlier operand of `and` checks the divisor."""
+    child, cur = node, parents.get(node)
+    while cur is not None and not isinstance(cur, ast.stmt):
+        if isinstance(cur, ast.BoolOp) and isinstance(cur.op, ast.And) and child in cur.values:
+            for earlier in cur.values[:cur.values.index(child)]:
+                if {_src(sub) for sub in ast.walk(earlier)} & keys:
+                    return True
+        child, cur = cur, parents.get(cur)
+    return False
+
+
 def _inside_zero_div_handler(node: ast.AST, parents: dict) -> bool:
     child, cur = node, parents.get(node)
     while cur is not None:
@@ -117,9 +132,39 @@ def _enclosing_scope(node: ast.AST, parents: dict) -> ast.AST:
     return cur if cur is not None else node
 
 
+PATH_EXPR = re.compile(r"Path\(|PurePath|\.parents?\b|\.cwd\(|\.home\(")
+PATH_NAME = re.compile(r"(^|_)(path|dir|directory|folder|root)s?$", re.I)   # base_dir, project_root
+
+
+def _path_names(tree: ast.AST) -> set[str]:
+    """Names assigned from pathlib-style expressions, e.g. `BASE = Path(__file__).parent`."""
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            if PATH_EXPR.search(_src(node.value)):
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                names.update(_src(t) for t in targets)
+    return names
+
+
+def _is_path_join(node: ast.BinOp, path_names: set[str]) -> bool:
+    """`Path(...) / "dir"` joins paths; it isn't arithmetic."""
+    if not isinstance(node.op, ast.Div):
+        return False
+    if isinstance(node.right, ast.Constant) and isinstance(node.right.value, str):
+        return True
+    left = node.left
+    while isinstance(left, ast.BinOp) and isinstance(left.op, ast.Div):
+        left = left.left               # a / "b" / c  -> look at the leftmost operand
+    left_src = _src(left)
+    return (left_src in path_names or bool(PATH_EXPR.search(left_src))
+            or bool(PATH_NAME.search(left_src.split(".")[-1])))
+
+
 def _python_findings(tree: ast.AST) -> list[tuple[int, dict]]:
     """Return (snippet_line, finding) pairs for one parsed snippet."""
     parents = _parents(tree)
+    path_names = _path_names(tree)
     found: list[tuple[int, dict]] = []
 
     for node in ast.walk(tree):
@@ -129,6 +174,8 @@ def _python_findings(tree: ast.AST) -> list[tuple[int, dict]]:
             if isinstance(node.op, ast.Mod) and isinstance(node.left, (ast.Constant, ast.JoinedStr)) \
                     and isinstance(getattr(node.left, "value", ""), str):
                 continue  # "%s" % value  -> string formatting, not modulo
+            if _is_path_join(node, path_names):
+                continue
             divisor = node.right
         elif isinstance(node, ast.AugAssign) and isinstance(node.op, DIV_OPS):
             divisor = node.value
@@ -142,9 +189,11 @@ def _python_findings(tree: ast.AST) -> list[tuple[int, dict]]:
                 )))
                 continue
             scope = _enclosing_scope(node, parents)
+            keys = _divisor_keys(divisor)
             guarded = (
-                _divisor_keys(divisor) & _guard_exprs(scope, node.lineno)
+                keys & _guard_exprs(scope, node.lineno)
                 or _inside_zero_div_handler(node, parents)
+                or _guarded_by_short_circuit(node, parents, keys)
             )
             if not guarded:
                 d = _src(divisor)
@@ -273,93 +322,58 @@ def _try_parse(lines: list[DiffLine]) -> ast.AST | None:
 
 
 # ---------------------------------------------------------------------------
-# Language-agnostic (line based) checks
+# Python strings spanning lines (docstrings, prompt templates)
 # ---------------------------------------------------------------------------
 
-STRING_LIT = re.compile(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`")
-DIVISION = re.compile(r"[\w\)\]]\s*(?://|/|%)\s*([A-Za-z_][\w\.]*(?:\([^()]*\))?)")
-GUARD_WORDS = re.compile(r"\b(if|while|assert|guard|require|unless|catch|except)\b|\?")
-SECRET_LITERAL = re.compile(
-    r"""(?i)["']?\b\w*(password|passwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|private[_-]?key)\w*["']?\s*[:=]\s*["'][^"'\s]{4,}["']"""
-)
-AWS_KEY = re.compile(r"\bAKIA[0-9A-Z]{16}\b")
-EVAL_CALL = re.compile(r"(?<![\w.])eval\s*\(")
-SQL_CONCAT = re.compile(
-    r"""["'`][^"'`]*\b(select|insert|update|delete)\b[^"'`]*["'`]?\s*(\+\s*\w|\$\{|%\s*\w|\.format\()"""
-    r"""|\bf["'][^"']*\b(select|insert|update|delete)\b[^"']*\{""",
-    re.IGNORECASE,
-)
+TRIPLE_QUOTE = re.compile(r"""[rRbBuUfF]{0,2}(\"\"\"|''')""")
 
 
-def _strip_comment(code: str, language: str) -> str:
-    if language in ("python", "ruby", "shell"):
-        return code.split("#", 1)[0]
-    if language not in ("unknown", "sql"):
-        return code.split("//", 1)[0]
-    return code
+def _starts_inside_string(texts: list[str]) -> str | None:
+    """Guess whether a hunk starts in the middle of a triple-quoted string."""
+    code = textwrap.dedent("\n".join(texts))
+    for q in ('"""', "'''"):
+        try:
+            ast.parse(q + code)            # parses only if the hunk began inside a string
+            return q
+        except SyntaxError:
+            pass
+    for line in texts:                     # look at the first triple quote in the hunk
+        m = TRIPLE_QUOTE.search(line)
+        if not m:
+            continue
+        before, after = line[:m.start()].strip(), line[m.end():].strip()
+        if not before and after and not after.endswith(m.group(1)):
+            return None                    # `"""Docstring text`  -> opens a string
+        if not before and not after:
+            return m.group(1)              # a lone `"""` usually closes a docstring
+        if before and not re.search(r"[=(,\[{:]|\breturn\b", before):
+            return m.group(1)              # prose followed by `"""` -> closes a string
+        return None
+    return None
 
 
-def _line_findings(f: FileDiff, hunk_lines: list[DiffLine], idx: int, check_division: bool) -> list[dict]:
-    line = hunk_lines[idx]
-    raw = line.content
-    found: list[dict] = []
-
-    if AWS_KEY.search(raw):
-        found.append(dict(
-            rule="hardcoded-secret", severity="critical", category="security",
-            description="An AWS access key ID is committed in source code.",
-            suggestion="Revoke the key immediately and load credentials from the environment.",
-        ))
-    elif SECRET_LITERAL.search(raw):
-        found.append(dict(
-            rule="hardcoded-secret", severity="high", category="security",
-            description="A credential appears to be hardcoded in source code.",
-            suggestion="Load the value from an environment variable or a secrets manager.",
-        ))
-
-    if f.language in ("unknown",):
-        return found
-
-    code = _strip_comment(STRING_LIT.sub('""', raw), f.language)
-
-    if f.language != "python" and EVAL_CALL.search(code):
-        found.append(dict(
-            rule="eval-exec", severity="high", category="security",
-            description="`eval()` executes arbitrary code; with user input this is code injection.",
-            suggestion="Parse the data explicitly (e.g. JSON.parse) instead of evaluating it.",
-        ))
-    if SQL_CONCAT.search(raw):
-        found.append(dict(
-            rule="sql-injection", severity="critical", category="security",
-            description="SQL query appears to be built by string concatenation/interpolation.",
-            suggestion="Use parameterised queries / prepared statements.",
-        ))
-
-    if check_division and f.language != "sql":
-        for m in DIVISION.finditer(code):
-            divisor = m.group(1)
-            if re.fullmatch(r"[\d.]+", divisor):
-                continue
-            name = re.split(r"[\.\(\[]", divisor)[0] if not divisor.startswith(("len(", "size(")) \
-                else re.sub(r"^\w+\(|\)$", "", divisor)
-            window = [l.content for l in hunk_lines[max(0, idx - 15):idx + 1]]
-            guarded = any(
-                GUARD_WORDS.search(w) and re.search(rf"\b{re.escape(name)}\b", w) for w in window
-            )
-            if not guarded:
-                js = f.language in ("javascript", "typescript")
-                found.append(dict(
-                    rule="unguarded-division",
-                    severity="medium" if js else "high",
-                    category="bug",
-                    description=(
-                        f"Possible division by zero: `{divisor}` is used as a divisor with no visible "
-                        f"check that it is non-zero" + (" (yields Infinity/NaN in JS)." if js else ".")
-                    ),
-                    suggestion=f"Check that `{divisor}` is non-zero before dividing.",
-                ))
-                break
-    return found
+def _mask_triple_quoted(texts: list[str]) -> list[str]:
+    """Replace the contents of triple-quoted strings with "" so line rules ignore them."""
+    state = _starts_inside_string(texts)
+    out = []
+    for text in texts:
+        parts, i = [], 0
+        while i <= len(text):
+            if state:
+                j = text.find(state, i)
+                if j == -1:
+                    break                  # the rest of the line is inside the string
+                parts.append('""')
+                i, state = j + 3, None
+            else:
+                m = TRIPLE_QUOTE.search(text, i)
+                if not m:
+                    parts.append(text[i:])
+                    break
+                parts.append(text[i:m.start()])
+                i, state = m.end(), m.group(1)
+        out.append("".join(parts))
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -369,19 +383,32 @@ def _line_findings(f: FileDiff, hunk_lines: list[DiffLine], idx: int, check_divi
 def run_static_checks(files: list[FileDiff]) -> list[Issue]:
     issues: list[Issue] = []
     seen: set[tuple] = set()
+    aggregated: dict[tuple, tuple[Issue, int]] = {}   # (file, rule) -> (first issue, count)
 
     def add(f: FileDiff, line: DiffLine, finding: dict) -> None:
+        finding = dict(finding)
+        aggregate = finding.pop("_aggregate", False)
         key = (f.path, line.new_lineno, finding["rule"])
         if key in seen:
             return
         seen.add(key)
-        issues.append(Issue(
-            file=f.path, line=line.new_lineno, source="static",
-            evidence=line.content.strip(), **finding,
-        ))
+        if finding["category"] == "security" and is_test_path(f.path):
+            # Test fixtures and samples are full of fake secrets and deliberate bad code.
+            finding["severity"] = "low"
+            finding["description"] += " (In test/sample code, so lower risk.)"
+        issue = Issue(file=f.path, line=line.new_lineno, source="static",
+                      evidence=line.content.strip(), **finding)
+        if aggregate:  # style/legacy rules: one finding per file, with a count
+            agg_key = (f.path, finding["rule"])
+            if agg_key in aggregated:
+                first, n = aggregated[agg_key]
+                aggregated[agg_key] = (first, n + 1)
+                return
+            aggregated[agg_key] = (issue, 1)
+        issues.append(issue)
 
     for f in files:
-        if f.is_deleted:
+        if f.is_deleted or f.is_binary or f.is_generated:
             continue
         for hunk in f.hunks:
             new_side = [l for l in hunk.lines if l.kind != "removed"]
@@ -409,11 +436,20 @@ def run_static_checks(files: list[FileDiff]) -> list[Issue]:
                             add(f, src_line, finding)
                     covered_by_ast.update(id(l) for l in cand)
 
+            texts = [l.content for l in new_side]
+            if f.language == "python":
+                # A hunk that doesn't parse on its own may start or sit inside a
+                # docstring; text in a string is not code.
+                texts = _mask_triple_quoted(texts)
             for idx, line in enumerate(new_side):
                 if line.kind != "added":
                     continue
-                # Division is handled precisely by the AST pass when it parsed.
+                # Division is handled precisely by the AST pass when the code parsed.
                 check_div = id(line) not in covered_by_ast
-                for finding in _line_findings(f, new_side, idx, check_div):
+                for finding in line_findings(f.language, texts, idx, check_div):
                     add(f, line, finding)
+
+    for first, n in aggregated.values():
+        if n > 1:
+            first.description += f" ({n} occurrences in this change; first shown.)"
     return issues

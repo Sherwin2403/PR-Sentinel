@@ -1,0 +1,8 @@
+{
+  "repository": "team/pr-sentinel",
+  "pr_number": 18,
+  "title": "Rename helpers, new logo, update lockfile",
+  "base_branch": "main",
+  "head_branch": "chore/cleanup",
+  "diff": "diff --git a/utils/old_math.py b/utils/math_helpers.py\nsimilarity index 88%\nrename from utils/old_math.py\nrename to utils/math_helpers.py\n--- a/utils/old_math.py\n+++ b/utils/math_helpers.py\n@@ -1,2 +1,3 @@\n def ratio(a, b):\n-    return a / b if b else 0\n+    scale = 100\n+    return a * scale / b\ndiff --git a/static/logo.png b/static/logo.png\nBinary files a/static/logo.png and b/static/logo.png differ\ndiff --git a/web/vendor/jquery.min.js b/web/vendor/jquery.min.js\n--- a/web/vendor/jquery.min.js\n+++ b/web/vendor/jquery.min.js\n@@ -1 +1 @@\n-window.$=function(a){return a}\n+window.$=function(a){return eval(a)}\n"
+}

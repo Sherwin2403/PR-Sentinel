@@ -168,7 +168,13 @@ def test_hallucinated_ai_findings_are_dropped(fake):
     assert result["risk_level"] == "low"
 
 
-def test_ai_only_findings_are_kept_but_capped(fake):
+@pytest.mark.parametrize("model_tag, expected", [
+    ("qwen2.5-coder:1.5b-instruct", "medium"),  # small model: AI-only findings capped
+    ("qwen2.5-coder:14b", "critical"),           # 7B+: the model's severity is trusted
+])
+def test_ai_only_findings_capped_only_for_small_models(fake, monkeypatch, model_tag, expected):
+    monkeypatch.delenv("PR_SENTINEL_TRUST_AI", raising=False)
+    monkeypatch.setattr(model, "_active_model", model_tag)
     fake(issues=[{
         "file": "utils/text.py", "line": 6, "category": "bug", "severity": "critical",
         "description": "text may be None, so .split() raises AttributeError",
@@ -177,7 +183,8 @@ def test_ai_only_findings_are_kept_but_capped(fake):
     result = reviewer.review_code(sample("clean_change.diff"))
     assert len(result["issues"]) == 1
     assert result["issues"][0]["source"] == "ai"
-    assert result["issues"][0]["severity"] == "medium"
+    assert result["issues"][0]["severity"] == expected
+    assert result["ai"]["model"] == model_tag
 
 
 def test_review_survives_ollama_being_down(fake):

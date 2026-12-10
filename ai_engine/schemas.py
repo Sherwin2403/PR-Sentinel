@@ -50,9 +50,11 @@ class Issue(BaseModel):
 
 class AIStatus(BaseModel):
     model: str
-    status: Literal["ok", "unavailable", "invalid_output", "skipped"]
+    status: Literal["ok", "partial", "unavailable", "invalid_output", "skipped"]
     detail: str | None = None
     latency_ms: int | None = None
+    chunks_reviewed: int | None = None   # big diffs are reviewed in parts, riskiest first
+    chunks_total: int | None = None
 
 
 class ReviewResult(BaseModel):

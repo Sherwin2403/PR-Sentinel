@@ -1,0 +1,9 @@
+{
+  "repository": "team/pr-sentinel",
+  "pr_number": 20,
+  "title": "Paste of a function (no diff)",
+  "base_branch": "main",
+  "head_branch": "scratch",
+  "diff": "def average(values):\n    total = 0\n    for v in values:\n        total += v\n    return total / len(values)\n",
+  "description": "Plain code instead of a diff is reviewed as a new file"
+}

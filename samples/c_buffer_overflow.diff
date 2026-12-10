@@ -1,0 +1,15 @@
+diff --git a/src/login.c b/src/login.c
+index 2b3c4d5..6e7f8a9 100644
+--- a/src/login.c
++++ b/src/login.c
+@@ -14,3 +14,10 @@ int check_user(const char *expected)
+ {
+     char name[32];
++    char greeting[64];
++    printf("Username: ");
++    gets(name);
++    strcpy(greeting, "Hello, ");
++    strcat(greeting, name);
++    printf(greeting);
++    return strcmp(name, expected) == 0;
+ }

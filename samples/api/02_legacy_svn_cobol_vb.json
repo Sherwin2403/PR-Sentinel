@@ -1,0 +1,9 @@
+{
+  "repository": "team/pr-sentinel",
+  "pr_number": 12,
+  "title": "Payroll average and customer search",
+  "base_branch": "main",
+  "head_branch": "legacy/payroll",
+  "diff": "Index: payroll/PAYCALC.cbl\n===================================================================\n--- payroll/PAYCALC.cbl\t(revision 4812)\n+++ payroll/PAYCALC.cbl\t(working copy)\n@@ -40,3 +40,7 @@\n       ******************************************************************\n        2000-CALC-AVERAGE.\n            MOVE ZERO TO WS-AVG-PAY.\n+           DIVIDE WS-TOTAL-PAY BY WS-EMP-COUNT GIVING WS-AVG-PAY.\n+           COMPUTE WS-BONUS-RATE = WS-BONUS-POOL / WS-ELIGIBLE-COUNT\n+               ON SIZE ERROR MOVE ZERO TO WS-BONUS-RATE.\n+           ALTER 3000-NEXT-STEP TO PROCEED TO 4000-REPORT.\nIndex: legacy_ui/frmCustomer.frm\n===================================================================\n--- legacy_ui/frmCustomer.frm\t(revision 4812)\n+++ legacy_ui/frmCustomer.frm\t(working copy)\n@@ -88,2 +88,7 @@\n Private Sub cmdSearch_Click()\n+    On Error Resume Next\n+    Dim sql As String\n+    sql = \"SELECT * FROM Customers WHERE Name = '\" & txtName.Text & \"'\"\n+    Set rs = conn.Execute(sql)\n+    lblAvg.Caption = rs!TotalSpent / rs!OrderCount\n End Sub\n",
+  "description": "SVN-format diff with COBOL and VB6"
+}

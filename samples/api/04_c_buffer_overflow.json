@@ -1,0 +1,8 @@
+{
+  "repository": "team/pr-sentinel",
+  "pr_number": 14,
+  "title": "Greeting on login",
+  "base_branch": "main",
+  "head_branch": "feature/greeting",
+  "diff": "diff --git a/src/login.c b/src/login.c\nindex 2b3c4d5..6e7f8a9 100644\n--- a/src/login.c\n+++ b/src/login.c\n@@ -14,3 +14,10 @@ int check_user(const char *expected)\n {\n     char name[32];\n+    char greeting[64];\n+    printf(\"Username: \");\n+    gets(name);\n+    strcpy(greeting, \"Hello, \");\n+    strcat(greeting, name);\n+    printf(greeting);\n+    return strcmp(name, expected) == 0;\n }\n"
+}

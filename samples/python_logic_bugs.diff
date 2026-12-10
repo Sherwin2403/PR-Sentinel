@@ -1,0 +1,72 @@
+diff --git a/shop/orders.py b/shop/orders.py
+new file mode 100644
+--- /dev/null
++++ b/shop/orders.py
+@@ -0,0 +1,49 @@
++import asyncio
++
++
++def sum_items(items):
++    total = 0
++    for i in range(len(items) + 1):
++        total += items[i]["price"]
++    return total
++
++
++def apply_discounts(prices):
++    total = 0
++    for p in prices:
++        total =+ p
++    return total
++
++
++def customer_name(db, customer_id):
++    customer = db.find_customer(customer_id)  # returns None when not found
++    return customer.name.upper()
++
++
++def binary_search(arr, target):
++    lo, hi = 0, len(arr) - 1
++    while lo <= hi:
++        mid = (lo + hi) / 2
++        if arr[mid] == target:
++            return mid
++        if arr[mid] < target:
++            lo = mid + 1
++        else:
++            hi = mid - 1
++    return -1
++
++
++def factorial(n):
++    return n * factorial(n - 1)
++
++
++def is_active(order):
++    return order.status is "active"
++
++
++async def fetch_order(client, order_id):
++    return await client.get(f"/orders/{order_id}")
++
++
++async def order_total(client, order_id):
++    order = fetch_order(client, order_id)
++    return order["total"]
+diff --git a/shop/report.py b/shop/report.py
+new file mode 100644
+--- /dev/null
++++ b/shop/report.py
+@@ -0,0 +1,12 @@
++def load_report(path):
++    f = open(path)
++    data = f.read()
++    return data.splitlines()
++
++
++def is_weekend(day):
++    return day == "Saturday" or "Sunday"
++
++
++def last_n(items, n):
++    return items[len(items) - n - 1:]

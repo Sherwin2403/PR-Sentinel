@@ -12,7 +12,8 @@ SEVERITY_POINTS = {"critical": 40, "high": 25, "medium": 10, "low": 3}
 SEVERITY_RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
 
 
-def score_risk(issues: list[Issue], changes: dict) -> tuple[int, str, list[str]]:
+def score_risk(issues: list[Issue], changes: dict,
+               include_size: bool = True) -> tuple[int, str, list[str]]:
     score = 0
     factors: list[str] = []
 
@@ -23,7 +24,7 @@ def score_risk(issues: list[Issue], changes: dict) -> tuple[int, str, list[str]]
             score += pts
             factors.append(f"{n} {sev}-severity issue(s) (+{pts})")
 
-    size = changes.get("total_lines_changed", 0)
+    size = changes.get("total_lines_changed", 0) if include_size else 0
     for threshold, pts in ((500, 20), (200, 10), (50, 5)):
         if size > threshold:
             score += pts
@@ -31,7 +32,7 @@ def score_risk(issues: list[Issue], changes: dict) -> tuple[int, str, list[str]]
             break
 
     sensitive = [f["path"] for f in changes.get("files", []) if f.get("sensitive")]
-    if sensitive:
+    if sensitive and include_size:
         score += 10
         factors.append(f"Touches sensitive files: {', '.join(sensitive[:5])} (+10)")
 
