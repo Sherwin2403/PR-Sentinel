@@ -6,3 +6,6 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .env
+
+# Local Claude Code settings (dev-server launch config etc.)
+.claude/
