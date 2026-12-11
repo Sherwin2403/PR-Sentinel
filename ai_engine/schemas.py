@@ -29,6 +29,12 @@ class LLMReview(BaseModel):
     issues: list[LLMIssue]
 
 
+class LLMReviewWithSummary(LLMReview):
+    """Review and summary in ONE call for diffs that fit in one prompt.
+    The summary comes last so it doesn't bias the review. Saves a second round trip."""
+    change_summary: str
+
+
 class LLMSummary(BaseModel):
     change_summary: str
 

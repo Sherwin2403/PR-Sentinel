@@ -289,7 +289,7 @@ def test_ai_review_is_capped_and_reports_partial_coverage(monkeypatch):
 
     def fake(prompt, schema=None, seed=42, max_tokens=0):
         calls.append(prompt)
-        if "change_summary" in json.dumps(schema):
+        if "issues" not in schema.get("properties", {}):
             return json.dumps({"change_summary": "Adds modules."})
         return json.dumps({"analysis": "ok", "issues": []})
 
@@ -304,7 +304,7 @@ def test_riskiest_chunk_is_reviewed_first(monkeypatch):
     seen = []
 
     def fake(prompt, schema=None, seed=42, max_tokens=0):
-        if "change_summary" not in json.dumps(schema):
+        if "issues" in schema.get("properties", {}):
             seen.append(prompt)
         return json.dumps({"analysis": "", "issues": [], "change_summary": "x"})
 
@@ -366,3 +366,51 @@ def test_short_circuit_guard():
     assert hunk_rules(["        return bool(a and b) and len(a) / min(len(a), len(b))"]) == []
     assert "unguarded-division" not in py_rules("def f(a, b):\n    return b and a / b")
     assert "unguarded-division" in py_rules("def f(a, b):\n    return a and a / b")
+
+
+
+# ------------------------------------------------------------ speed: fewer model calls
+
+def test_small_diff_needs_one_model_call(monkeypatch):
+    calls = []
+
+    def fake(prompt, schema=None, seed=42, max_tokens=0):
+        calls.append(schema)
+        return json.dumps({"analysis": "", "issues": [], "change_summary": "Adds ratio()."})
+
+    monkeypatch.setattr(model, "generate_response", fake)
+    result = reviewer.review_code(sample("zero_division.diff"))
+    assert len(calls) == 1 and "change_summary" in calls[0]["properties"]
+    assert result["summary"].startswith("Adds ratio().")
+
+
+def test_same_diff_is_answered_from_cache(monkeypatch):
+    calls = []
+
+    def fake(prompt, schema=None, seed=42, max_tokens=0):
+        calls.append(1)
+        return json.dumps({"analysis": "", "issues": [], "change_summary": "x"})
+
+    monkeypatch.setattr(model, "generate_response", fake)
+    first = reviewer.review_code(sample("zero_division.diff"))
+    first["issues"].clear()                      # callers can't corrupt the cache
+    second = reviewer.review_code(sample("zero_division.diff"))
+    assert len(calls) == 1 and second["issues"]
+
+
+def test_failed_ai_result_is_not_cached(monkeypatch):
+    def down(*a, **k):
+        raise ConnectionError("Ollama is not running")
+
+    monkeypatch.setattr(model, "generate_response", down)
+    reviewer.review_code(sample("zero_division.diff"))
+    monkeypatch.setattr(model, "generate_response",
+                        lambda *a, **k: json.dumps({"analysis": "", "issues": [], "change_summary": "x"}))
+    assert reviewer.review_code(sample("zero_division.diff"))["ai"]["status"] == "ok"
+
+
+def test_rule_findings_are_not_requested_again_from_the_ai():
+    from ai_engine.prompts import build_review_prompt
+    files = parse_diff(sample("zero_division.diff"))
+    prompt = build_review_prompt(files, reviewer.run_static_checks(files))
+    assert "Do not list them again" in prompt

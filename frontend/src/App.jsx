@@ -49,6 +49,28 @@ const samplePRs = [
   },
 ]
 
+// Empty in development: Vite proxies /api to the backend (see vite.config.js).
+// Set VITE_API_URL=http://host:8000 for a production build served elsewhere.
+const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
+
+function toOwnerRepo(value) {
+  const text = value.trim().replace(/\.git$/, '').replace(/\/+$/, '')
+  const match = text.match(/github\.com[/:]([^/\s]+\/[^/\s]+)/i)
+  return match ? match[1] : text
+}
+
+function describeError(status, result, text) {
+  const detail = result?.detail
+  if (Array.isArray(detail)) {
+    // FastAPI validation errors: [{loc: ['body', 'pr_number'], msg: '...'}]
+    return detail
+      .map((d) => `${(d.loc || []).filter((p) => p !== 'body').join('.')}: ${d.msg}`)
+      .join('; ')
+  }
+  if (typeof detail === 'string') return detail
+  return `PR analysis failed (HTTP ${status}). ${text?.slice(0, 200) || ''}`.trim()
+}
+
 const navigation = [
   { label: 'Dashboard', icon: LayoutDashboard },
   { label: 'Analyze PR', icon: GitPullRequest },
@@ -70,38 +92,48 @@ function App() {
   }
 
   const handleAnalyze = async (data) => {
-    setSelectedPR(data)
+    // The backend expects "owner/repository"; accept a pasted GitHub URL too.
+    const payload = {
+      ...data,
+      repository: toOwnerRepo(data.repository),
+      description: data.description?.trim() || null,
+    }
+
+    setSelectedPR(payload)
     setAnalysisResult(null)
     setAnalysisError('')
     setIsAnalyzing(true)
     setActivePage('Analysis Results')
 
     try {
-      const response = await fetch(
-        'http://127.0.0.1:8000/api/v1/pull-request/analyze',
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(data),
-        }
-      )
+      const response = await fetch(`${API_BASE}/api/v1/pull-request/analyze`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      })
 
-      const result = await response.json()
+      const text = await response.text()
+      let result = null
+      try {
+        result = text ? JSON.parse(text) : null
+      } catch {
+        result = null
+      }
 
       if (!response.ok) {
-        throw new Error(
-          result.detail
-            ? JSON.stringify(result.detail)
-            : 'PR analysis failed.'
-        )
+        throw new Error(describeError(response.status, result, text))
       }
 
       setAnalysisResult(result)
     } catch (error) {
       console.error('Analysis error:', error)
-      setAnalysisError(error.message || 'Unable to connect to the backend.')
+      setAnalysisError(
+        error instanceof TypeError
+          ? 'Cannot reach the PR Sentinel backend. Is it running on port 8000?'
+          : error.message || 'PR analysis failed.'
+      )
     } finally {
       setIsAnalyzing(false)
     }

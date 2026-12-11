@@ -1,4 +1,6 @@
 
+from concurrent.futures import ThreadPoolExecutor
+
 import httpx
 
 from app.schemas.pull_request import (
@@ -23,7 +25,12 @@ def process_pull_request(
     diff_analysis = analyze_diff(request.diff)
     impact_analysis = analyze_impact(diff_analysis)
     security_analysis = analyze_security(request.diff)
-    ai_review = review_code(request.diff)
+
+    # The AI review waits on the model and the dependency check waits on GitHub;
+    # run them side by side instead of one after the other.
+    executor = ThreadPoolExecutor(max_workers=1)
+    ai_future = executor.submit(review_code, request.diff)
+    executor.shutdown(wait=False)
 
     # 2. Dependency analysis
     python_files_changed = any(
@@ -80,6 +87,8 @@ def process_pull_request(
                     "analyzed_files": [],
                 },
             }
+
+    ai_review = ai_future.result()
 
     # 3. Return the complete PR analysis
     return PullRequestResponse(

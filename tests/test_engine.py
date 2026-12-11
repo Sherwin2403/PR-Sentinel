@@ -120,9 +120,11 @@ class FakeModel:
     def __call__(self, prompt, schema=None, seed=42, max_tokens=0):
         if self.fail:
             raise self.fail
-        if "change_summary" in json.dumps(schema):
+        props = (schema or {}).get("properties", {})
+        if "issues" not in props:          # the separate summary call (multi-part diffs)
             return json.dumps({"change_summary": self.summary})
-        return json.dumps({"analysis": "checked each line", "issues": self.issues})
+        return json.dumps({"analysis": "checked each line", "issues": self.issues,
+                           "change_summary": self.summary})
 
 
 @pytest.fixture
