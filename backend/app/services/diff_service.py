@@ -28,6 +28,12 @@ def group_line_ranges(line_numbers: list[int]) -> list[dict]:
     return ranges
 
 
+def clean_path(raw: str, prefix: str) -> str:
+    """File name from a ---/+++ line. Git adds a tab after names that contain spaces
+    ("+++ b/README (1).md<TAB>") and plain diff -u adds a tab and a timestamp."""
+    return raw.split("\t", 1)[0].strip().strip('"').removeprefix(prefix)
+
+
 def analyze_diff(diff: str) -> dict:
     files = []
     current_file = None
@@ -79,15 +85,15 @@ def analyze_diff(diff: str) -> dict:
         elif line.startswith("+++ "):
             if current_file is None:
                 current_file = create_file(
-                    line[4:].removeprefix("b/")
+                    clean_path(line[4:], "b/")
                 )
-            elif line[4:] != "/dev/null":
-                current_file["file"] = line[4:].removeprefix("b/")
+            elif clean_path(line[4:], "b/") != "/dev/null":
+                current_file["file"] = clean_path(line[4:], "b/")
 
         elif line.startswith("--- "):
             if current_file is None:
                 current_file = create_file(
-                    line[4:].removeprefix("a/")
+                    clean_path(line[4:], "a/")
                 )
 
         else:

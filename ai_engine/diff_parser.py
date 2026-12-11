@@ -19,7 +19,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 
-from .languages import LEGACY_LANGUAGES, detect_language, is_generated
+from .languages import DOC_LANGUAGES, LEGACY_LANGUAGES, detect_language, is_generated
 
 HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 PATH_LABEL = re.compile(r"\s+\((revision \d+|working copy|nonexistent|added|deleted)\)\s*$", re.I)
@@ -31,6 +31,7 @@ class DiffLine:
     kind: str          # "added", "removed" or "context"
     content: str
     new_lineno: int | None  # line number in the new file (None for removed)
+    old_lineno: int | None = None  # line number in the old file (None for added)
 
 
 @dataclass
@@ -68,7 +69,9 @@ class FileDiff:
 
     @property
     def reviewable(self) -> bool:
-        return not (self.is_deleted or self.is_binary or self.is_generated) and bool(self.added_lines)
+        """Worth sending to the AI: added lines of code or configuration (not docs)."""
+        return (not (self.is_deleted or self.is_binary or self.is_generated)
+                and self.language not in DOC_LANGUAGES and bool(self.added_lines))
 
 
 def _clean_path(path: str) -> str:
@@ -86,7 +89,7 @@ def parse_diff(text: str) -> list[FileDiff]:
     current: FileDiff | None = None
     hunk: Hunk | None = None
     old_left = new_left = 0
-    new_no = 0
+    new_no = old_no = 0
 
     def start(path: str = "") -> FileDiff:
         nonlocal current, hunk
@@ -109,12 +112,14 @@ def parse_diff(text: str) -> list[FileDiff]:
                 new_left -= 1
                 continue
             if tag == "-":
-                hunk.lines.append(DiffLine("removed", body, None))
+                hunk.lines.append(DiffLine("removed", body, None, old_no))
+                old_no += 1
                 old_left -= 1
                 continue
             if tag == " ":
-                hunk.lines.append(DiffLine("context", body, new_no))
+                hunk.lines.append(DiffLine("context", body, new_no, old_no))
                 new_no += 1
+                old_no += 1
                 old_left -= 1
                 new_left -= 1
                 continue
@@ -160,6 +165,7 @@ def parse_diff(text: str) -> list[FileDiff]:
             old_left = int(m.group(2)) if m.group(2) is not None else 1
             new_left = int(m.group(4)) if m.group(4) is not None else 1
             new_no = int(m.group(3)) or 1
+            old_no = int(m.group(1)) or 1
             if m.group(1) == "0" and old_left == 0:
                 current.is_new = True  # "@@ -0,0 ..." means the file did not exist
             hunk = Hunk(new_start=new_no)
@@ -188,8 +194,33 @@ def _status(f: FileDiff) -> str:
     return "modified"
 
 
-def diff_stats(files: list[FileDiff]) -> dict:
+# Caps on the changed lines returned for display, so a huge PR doesn't make a huge response.
+MAX_VIEW_LINES_PER_FILE = 1500
+MAX_VIEW_LINES_TOTAL = 8000
+
+
+def _view_hunks(f: FileDiff, budget: int) -> tuple[list[dict], int]:
+    """The file's hunks as plain dicts for display: [{"header", "lines": [{kind, old, new, text}]}]."""
+    out, used = [], 0
+    limit = min(budget, MAX_VIEW_LINES_PER_FILE)
+    for h in f.hunks:
+        if used >= limit:
+            break
+        lines = h.lines[: limit - used]
+        used += len(lines)
+        out.append({
+            "new_start": h.new_start,
+            "lines": [{"kind": l.kind, "old": l.old_lineno, "new": l.new_lineno, "text": l.content}
+                      for l in lines],
+        })
+    return out, used
+
+
+def diff_stats(files: list[FileDiff], include_lines: bool = False) -> dict:
+    """Change statistics. With ``include_lines``, each file also carries its changed lines
+    ("hunks") so a UI can show the diff; generated and binary files are left out."""
     per_file = []
+    budget = MAX_VIEW_LINES_TOTAL
     for f in files:
         per_file.append({
             "path": f.path,
@@ -202,6 +233,12 @@ def diff_stats(files: list[FileDiff]) -> dict:
             "generated": f.is_generated,
             "legacy_language": f.language in LEGACY_LANGUAGES,
         })
+        if include_lines:
+            total = sum(len(h.lines) for h in f.hunks)
+            hunks, used = ([], 0) if (f.is_generated or f.is_binary) else _view_hunks(f, budget)
+            budget -= used
+            per_file[-1]["hunks"] = hunks
+            per_file[-1]["lines_truncated"] = total - used   # lines not included (all, if generated)
     added = sum(p["lines_added"] for p in per_file)
     removed = sum(p["lines_removed"] for p in per_file)
     languages = Counter()

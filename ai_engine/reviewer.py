@@ -282,7 +282,7 @@ def _build_summary(change_summary: str | None, changes: dict, issues: list[Issue
 
 def _review(files: list[FileDiff], use_ai: bool, max_chunks: int = MAX_AI_CHUNKS,
             scan: bool = False) -> dict:
-    changes = diff_stats(files)
+    changes = diff_stats(files, include_lines=not scan)   # whole-folder scans: stats only
     static_issues = run_static_checks(files)
 
     if use_ai and any(f.reviewable for f in files):
@@ -290,7 +290,9 @@ def _review(files: list[FileDiff], use_ai: bool, max_chunks: int = MAX_AI_CHUNKS
     else:
         ai_issues, change_summary = [], None
         ai_status = AIStatus(model=model.active_model(), status="skipped",
-                             detail="AI disabled" if not use_ai else "no added lines to review")
+                             detail="AI disabled" if not use_ai else
+                             "nothing for the AI to review: no added code (documentation, "
+                             "generated and binary files are skipped)")
 
     issues = _merge(static_issues, ai_issues)
     score, level, factors = score_risk(issues, changes, include_size=not scan)

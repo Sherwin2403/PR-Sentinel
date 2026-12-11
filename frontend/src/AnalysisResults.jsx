@@ -95,9 +95,85 @@ function IssueList({ issues }) {
   )
 }
 
-function ChangedFiles({ changes }) {
+const MARKER = { added: '+', removed: '-', context: ' ' }
+
+function DiffView({ file, issues }) {
+  if (file.generated) {
+    return <p className="muted-note diff-note">Generated or vendored file: changes not shown.</p>
+  }
+  if (file.status === 'binary') {
+    return <p className="muted-note diff-note">Binary file: no text changes to show.</p>
+  }
+  const hunks = file.hunks || []
+  if (!hunks.length) {
+    return <p className="muted-note diff-note">No changed lines to show.</p>
+  }
+
+  // Findings on this file, by line number in the new version.
+  const byLine = {}
+  for (const issue of issues) {
+    if (issue.file === file.path && issue.line) {
+      ;(byLine[issue.line] ||= []).push(issue)
+    }
+  }
+
+  return (
+    <div className="diff-view">
+      {hunks.map((hunk, h) => (
+        <table className="diff-table" key={`${hunk.new_start}-${h}`}>
+          <tbody>
+            {h > 0 && (
+              <tr className="diff-gap">
+                <td colSpan={4}>⋯</td>
+              </tr>
+            )}
+            {hunk.lines.map((line, i) => {
+              const found = line.kind !== 'removed' ? byLine[line.new] : undefined
+              const worst = found?.reduce((a, b) =>
+                SEVERITY_ORDER.indexOf(a.severity) <= SEVERITY_ORDER.indexOf(b.severity) ? a : b
+              )
+              return (
+                <tr
+                  key={i}
+                  className={`diff-line diff-${line.kind}${worst ? ' diff-flagged' : ''}`}
+                  title={found?.map((x) => `${x.severity.toUpperCase()}: ${x.description}`).join('\n')}
+                >
+                  <td className="diff-num">{line.old ?? ''}</td>
+                  <td className="diff-num">{line.new ?? ''}</td>
+                  <td className="diff-marker">{MARKER[line.kind]}</td>
+                  <td className="diff-code">
+                    {line.text || ' '}
+                    {worst && (
+                      <span className={`diff-flag severity-${worst.severity}`}>
+                        {worst.severity}
+                        {found.length > 1 ? ` +${found.length - 1}` : ''}
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      ))}
+      {file.lines_truncated > 0 && (
+        <p className="muted-note diff-note">
+          {file.lines_truncated} more line(s) not shown.
+        </p>
+      )}
+    </div>
+  )
+}
+
+function ChangedFiles({ changes, issues }) {
+  const [open, setOpen] = useState({})
   const files = changes?.files || []
   if (!files.length) return <p className="muted-note">No files detected in the diff.</p>
+
+  const keyOf = (file) => `${file.old_path || ''}->${file.path}`
+  const allOpen = files.every((file) => open[keyOf(file)])
+  const toggleAll = () =>
+    setOpen(allOpen ? {} : Object.fromEntries(files.map((file) => [keyOf(file), true])))
 
   return (
     <>
@@ -105,25 +181,48 @@ function ChangedFiles({ changes }) {
         <span>{changes.files_changed} file(s)</span>
         <span className="added">+{changes.lines_added}</span>
         <span className="removed">-{changes.lines_removed}</span>
+        <button type="button" className="text-button diff-toggle-all" onClick={toggleAll}>
+          {allOpen ? 'Hide all changes' : 'View all changes'}
+        </button>
       </div>
-      <ul className="file-list">
-        {files.map((file) => (
-          <li key={`${file.old_path || ''}->${file.path}`}>
-            <span className="file-path">
-              {file.status === 'renamed' && file.old_path ? `${file.old_path} → ` : ''}
-              {file.path}
-            </span>
-            <span className="file-tags">
-              <span className="tag">{file.language}</span>
-              {file.status !== 'modified' && <span className="tag">{file.status}</span>}
-              {file.legacy_language && <span className="tag tag-legacy">legacy</span>}
-              {file.generated && <span className="tag">generated · skipped</span>}
-              {file.sensitive && <span className="tag tag-sensitive">sensitive</span>}
-              <span className="added">+{file.lines_added}</span>
-              <span className="removed">-{file.lines_removed}</span>
-            </span>
-          </li>
-        ))}
+      <ul className="file-list file-list-full">
+        {files.map((file) => {
+          const key = keyOf(file)
+          const flagged = issues.filter((issue) => issue.file === file.path).length
+          return (
+            <li key={key}>
+              <div className="file-row">
+                <button
+                  type="button"
+                  className="diff-toggle"
+                  aria-expanded={!!open[key]}
+                  onClick={() => setOpen((prev) => ({ ...prev, [key]: !prev[key] }))}
+                >
+                  <ChevronDown size={15} className={open[key] ? 'chevron-open' : 'chevron'} />
+                  <span className="file-path">
+                    {file.status === 'renamed' && file.old_path ? `${file.old_path} → ` : ''}
+                    {file.path}
+                  </span>
+                </button>
+                <span className="file-tags">
+                  <span className="tag">{file.language}</span>
+                  {file.status !== 'modified' && <span className="tag">{file.status}</span>}
+                  {file.legacy_language && <span className="tag tag-legacy">legacy</span>}
+                  {file.generated && <span className="tag">generated · skipped</span>}
+                  {file.sensitive && <span className="tag tag-sensitive">sensitive</span>}
+                  {flagged > 0 && (
+                    <span className="tag tag-sensitive">
+                      {flagged} finding{flagged > 1 ? 's' : ''}
+                    </span>
+                  )}
+                  <span className="added">+{file.lines_added}</span>
+                  <span className="removed">-{file.lines_removed}</span>
+                </span>
+              </div>
+              {open[key] && <DiffView file={file} issues={issues} />}
+            </li>
+          )
+        })}
       </ul>
     </>
   )
@@ -327,17 +426,17 @@ function AnalysisResults({ request, result, loading, error, onBack }) {
           </div>
 
           <div className="results-grid">
-            <section className="result-card">
+            <section className="result-card result-card-wide">
               <div className="result-card-heading">
                 <div className="result-card-icon">
                   <FileCode2 size={19} />
                 </div>
                 <div>
                   <h3>Changed Files</h3>
-                  <p>Files, languages and line counts in this change.</p>
+                  <p>Files, languages and line counts. Open a file to see its changed lines.</p>
                 </div>
               </div>
-              <ChangedFiles changes={aiReview.changes} />
+              <ChangedFiles changes={aiReview.changes} issues={issues} />
             </section>
 
             <section className="result-card">
