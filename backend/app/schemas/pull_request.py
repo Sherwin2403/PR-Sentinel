@@ -23,3 +23,4 @@ class PullRequestResponse(BaseModel):
     impact_analysis: dict
     security_analysis: dict
     ai_review: dict
+    dependency_analysis: dict
