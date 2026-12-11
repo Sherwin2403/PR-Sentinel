@@ -38,6 +38,12 @@ The dashboard calls `/api/...` and Vite forwards it to the API on port 8000
 browser calls from the dashboard's origin directly; add other origins with
 `PR_SENTINEL_CORS_ORIGINS`. The Repository field takes `owner/repo` or a GitHub URL.
 
+Every analysis is saved, and the dashboard's **History** page lists past reports so you can
+reopen them without re-running the review. They're stored in `backend/data/history.db`
+(SQLite, not committed; the newest 200 are kept). The API: `GET /api/v1/history`,
+`GET /api/v1/history/{id}`, `DELETE /api/v1/history/{id}`, `DELETE /api/v1/history`.
+Change the location or limit with `PR_SENTINEL_HISTORY_DB` / `PR_SENTINEL_HISTORY_LIMIT`.
+
 Run all tests (backend + AI engine) from the repo root:
 
 ```powershell

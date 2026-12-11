@@ -1419,3 +1419,37 @@ button {
 }
 .diff-gap td { text-align: center; color: var(--text-muted); background: var(--bg-main); font-size: 11px; }
 .diff-note { margin-top: 8px; }
+
+/* ==========================================
+   HISTORY PAGE (saved analysis reports)
+   ========================================== */
+
+.history-page { display: flex; flex-direction: column; gap: 20px; }
+.history-heading { display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+.history-heading h1 { margin: 6px 0; color: var(--text-main); font-size: 26px; }
+.history-heading p { margin: 0; color: var(--text-muted); font-size: 14px; }
+.history-actions { margin-left: auto; display: flex; gap: 10px; align-self: center; }
+.history-actions button { display: inline-flex; align-items: center; gap: 7px; }
+.danger-button { color: #A4452F; }
+.history-count { color: var(--text-muted); font-size: 12.5px; margin-bottom: 8px; }
+.history-list { list-style: none; margin: 0; padding: 0; }
+.history-item { display: flex; align-items: center; gap: 6px; border-bottom: 1px solid var(--border); }
+.history-item:last-child { border-bottom: none; }
+.history-row {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 13px 6px;
+  background: transparent; border: 0; border-radius: 10px; text-align: left; cursor: pointer;
+  color: var(--text-main); font: inherit;
+}
+.history-row:hover:not(:disabled) { background: var(--bg-hover); }
+.history-row:disabled { cursor: progress; }
+.history-main { flex: 1; min-width: 0; }
+.history-main strong { display: block; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history-main span { display: block; margin-top: 4px; font-size: 12px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.history-open { color: var(--text-muted); flex-shrink: 0; }
+.history-delete { border: 0; cursor: pointer; border-radius: 8px; padding: 8px; }
+.history-delete:hover { color: #A4452F; background: #FBE9E4; }
+.history-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 40px 20px; text-align: center; color: var(--text-muted); }
+.history-empty h3 { margin: 4px 0 0; color: var(--text-main); }
+.history-empty p { margin: 0 0 8px; }
+@media (max-width: 760px) { .history-meta { display: none; } }

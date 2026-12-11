@@ -13,6 +13,7 @@ import {
   LoaderCircle,
   Bug,
   ChevronDown,
+  Clock3,
 } from 'lucide-react'
 
 const SEVERITY_ORDER = ['critical', 'high', 'medium', 'low']
@@ -285,7 +286,15 @@ function RawSection({ title, description, icon: Icon, content }) {
   )
 }
 
-function AnalysisResults({ request, result, loading, error, onBack }) {
+function AnalysisResults({
+  request,
+  result,
+  loading,
+  error,
+  onBack,
+  backLabel = 'Back to Dashboard',
+  savedAt = null,
+}) {
   const report = result || {}
   const aiReview = report.ai_review || {}
   const issues = aiReview.issues || []
@@ -296,7 +305,7 @@ function AnalysisResults({ request, result, loading, error, onBack }) {
     <div className="results-page">
       <button className="back-button" onClick={onBack}>
         <ArrowLeft size={17} />
-        Back to Dashboard
+        {backLabel}
       </button>
 
       <div className="results-heading">
@@ -344,6 +353,12 @@ function AnalysisResults({ request, result, loading, error, onBack }) {
             {' → '}
             {request?.base_branch || 'main'}
           </span>
+          {savedAt && (
+            <span title={new Date(savedAt).toLocaleString()}>
+              <Clock3 size={15} />
+              Saved report from {new Date(savedAt).toLocaleString()}
+            </span>
+          )}
         </div>
       </section>
 
@@ -482,7 +497,7 @@ function AnalysisResults({ request, result, loading, error, onBack }) {
             </div>
 
             <button className="primary-button" onClick={onBack}>
-              Back to Dashboard
+              {backLabel}
               <ArrowLeft size={16} />
             </button>
           </div>

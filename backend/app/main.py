@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.routes.history import router as history_router
 from app.routes.pull_requests import router as pull_request_router
 
 
@@ -33,11 +34,12 @@ _default_origins = "http://localhost:5173,http://127.0.0.1:5173,http://localhost
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[o.strip() for o in os.getenv("PR_SENTINEL_CORS_ORIGINS", _default_origins).split(",") if o.strip()],
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["Content-Type"],
 )
 
 app.include_router(pull_request_router)
+app.include_router(history_router)
 
 
 @app.get("/")

@@ -21,6 +21,8 @@ import {
 
 import AnalyzePR from './AnalyzePR'
 import AnalysisResults from './AnalysisResults'
+import HistoryPage from './HistoryPage'
+import { apiRequest } from './api'
 
 const samplePRs = [
   {
@@ -49,26 +51,10 @@ const samplePRs = [
   },
 ]
 
-// Empty in development: Vite proxies /api to the backend (see vite.config.js).
-// Set VITE_API_URL=http://host:8000 for a production build served elsewhere.
-const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
-
 function toOwnerRepo(value) {
   const text = value.trim().replace(/\.git$/, '').replace(/\/+$/, '')
   const match = text.match(/github\.com[/:]([^/\s]+\/[^/\s]+)/i)
   return match ? match[1] : text
-}
-
-function describeError(status, result, text) {
-  const detail = result?.detail
-  if (Array.isArray(detail)) {
-    // FastAPI validation errors: [{loc: ['body', 'pr_number'], msg: '...'}]
-    return detail
-      .map((d) => `${(d.loc || []).filter((p) => p !== 'body').join('.')}: ${d.msg}`)
-      .join('; ')
-  }
-  if (typeof detail === 'string') return detail
-  return `PR analysis failed (HTTP ${status}). ${text?.slice(0, 200) || ''}`.trim()
 }
 
 const navigation = [
@@ -84,6 +70,10 @@ function App() {
   const [analysisResult, setAnalysisResult] = useState(null)
   const [isAnalyzing, setIsAnalyzing] = useState(false)
   const [analysisError, setAnalysisError] = useState('')
+  // Which page the results were opened from ("Analyze PR" or "History"): drives
+  // the sidebar highlight and where the back button returns to.
+  const [resultsFrom, setResultsFrom] = useState('Analyze PR')
+  const [savedAt, setSavedAt] = useState(null)
 
   const riskClass = (risk) => {
     if (risk === 'High') return 'risk-high'
@@ -102,41 +92,34 @@ function App() {
     setSelectedPR(payload)
     setAnalysisResult(null)
     setAnalysisError('')
+    setSavedAt(null)
+    setResultsFrom('Analyze PR')
     setIsAnalyzing(true)
     setActivePage('Analysis Results')
 
     try {
-      const response = await fetch(`${API_BASE}/api/v1/pull-request/analyze`, {
+      const result = await apiRequest('/api/v1/pull-request/analyze', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
+        body: payload,
       })
-
-      const text = await response.text()
-      let result = null
-      try {
-        result = text ? JSON.parse(text) : null
-      } catch {
-        result = null
-      }
-
-      if (!response.ok) {
-        throw new Error(describeError(response.status, result, text))
-      }
-
       setAnalysisResult(result)
     } catch (error) {
       console.error('Analysis error:', error)
-      setAnalysisError(
-        error instanceof TypeError
-          ? 'Cannot reach the PR Sentinel backend. Is it running on port 8000?'
-          : error.message || 'PR analysis failed.'
-      )
+      setAnalysisError(error.message || 'PR analysis failed.')
     } finally {
       setIsAnalyzing(false)
     }
+  }
+
+  // A saved report from the History page: show it without re-running the analysis.
+  const openHistoryEntry = (entry) => {
+    setSelectedPR(entry.request)
+    setAnalysisResult(entry.result)
+    setAnalysisError('')
+    setIsAnalyzing(false)
+    setSavedAt(entry.created_at)
+    setResultsFrom('History')
+    setActivePage('Analysis Results')
   }
 
   const handleBackToDashboard = () => {
@@ -165,7 +148,7 @@ function App() {
               onClick={() => setActivePage(label)}
               className={`nav-item ${
                 activePage === label ||
-                (activePage === 'Analysis Results' && label === 'Analyze PR')
+                (activePage === 'Analysis Results' && label === resultsFrom)
                   ? 'active'
                   : ''
               }`}
@@ -439,32 +422,18 @@ function App() {
             result={analysisResult}
             loading={isAnalyzing}
             error={analysisError}
-            onBack={handleBackToDashboard}
+            savedAt={savedAt}
+            backLabel={resultsFrom === 'History' ? 'Back to History' : 'Back to Dashboard'}
+            onBack={() => setActivePage(resultsFrom === 'History' ? 'History' : 'Dashboard')}
           />
         )}
 
         {/* HISTORY PAGE */}
         {activePage === 'History' && (
-          <div className="placeholder-page">
-            <div className="placeholder-icon">
-              <History size={28} />
-            </div>
-
-            <h1>Analysis History</h1>
-
-            <p>
-              Your previous PR analysis reports will appear here.
-              History will be connected to the backend later.
-            </p>
-
-            <button
-              className="primary-button"
-              onClick={() => setActivePage('Analyze PR')}
-            >
-              <Plus size={17} />
-              Analyze a PR
-            </button>
-          </div>
+          <HistoryPage
+            onOpen={openHistoryEntry}
+            onNewAnalysis={() => setActivePage('Analyze PR')}
+          />
         )}
 
         {/* SETTINGS PAGE */}

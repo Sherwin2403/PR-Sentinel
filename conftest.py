@@ -10,3 +10,9 @@ def _fresh_review_cache():
     reviewer.clear_cache()
     yield
     reviewer.clear_cache()
+
+
+@pytest.fixture(autouse=True)
+def _temporary_history_db(tmp_path, monkeypatch):
+    # API tests save analyses to history: keep them out of the real database.
+    monkeypatch.setenv("PR_SENTINEL_HISTORY_DB", str(tmp_path / "history.db"))
