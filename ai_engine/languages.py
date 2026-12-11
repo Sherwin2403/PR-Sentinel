@@ -34,14 +34,31 @@ EXTENSIONS = {
     ".pl": "perl", ".pm": "perl", ".cgi": "perl",
     ".pas": "pascal", ".dpr": "pascal",
     ".abap": "abap", ".rpgle": "rpg",
+    # web markup and styles
+    ".html": "html", ".htm": "html", ".css": "css", ".scss": "css", ".less": "css",
+    # documentation and data: recognised so reports name them, see DOC_LANGUAGES
+    ".md": "markdown", ".markdown": "markdown", ".mdx": "markdown",
+    ".rst": "restructuredtext", ".txt": "text", ".csv": "csv", ".tsv": "csv",
+    # configuration
+    ".json": "json", ".jsonc": "json", ".yaml": "yaml", ".yml": "yaml", ".toml": "toml",
+    ".xml": "xml", ".config": "xml", ".xsd": "xml", ".ini": "ini", ".cfg": "ini", ".conf": "ini",
+    ".properties": "properties", ".env": "dotenv",
 }
 
 FILENAMES = {
     "makefile": "make", "dockerfile": "dockerfile", "jenkinsfile": "groovy",
     "rakefile": "ruby", "gemfile": "ruby",
+    ".env": "dotenv", ".env.local": "dotenv", ".env.example": "dotenv", ".env.production": "dotenv",
+    "readme": "text", "license": "text", "changelog": "text",
 }
 
 LEGACY_LANGUAGES = {"cobol", "fortran", "vb", "perl", "pascal", "abap", "rpg"}
+
+# Prose and tabular data: the rule checks (e.g. leaked passwords) still run on them, but the
+# AI review skips them: explaining a 400-line README would take the model minutes for nothing.
+DOC_LANGUAGES = {"markdown", "restructuredtext", "text", "csv"}
+# Configuration: reviewed by the AI (secrets, debug flags, open permissions), not scanned.
+CONFIG_LANGUAGES = {"json", "yaml", "toml", "xml", "ini", "properties", "dotenv"}
 
 
 def detect_language(path: str) -> str:
@@ -152,6 +169,9 @@ def is_test_path(path: str) -> bool:
 # What the AI should look for, per language (added to the prompt)
 # ---------------------------------------------------------------------------
 
+_CONFIG_HINT = ("secrets or passwords in plain text, debug/verbose mode left on in production "
+                "settings, wildcard permissions or CORS origins, TLS verification turned off.")
+
 AI_HINTS = {
     "python": "None used without a check, mutable default arguments, bare except, "
               "Python 2-only syntax (print statement, `except E, e`), files opened without `with`.",
@@ -189,3 +209,6 @@ AI_HINTS = {
     "perl": "system/exec/backticks with interpolated input, two-argument open, eval on strings, "
             "missing `use strict`.",
 }
+
+for _lang in CONFIG_LANGUAGES:
+    AI_HINTS.setdefault(_lang, _CONFIG_HINT)

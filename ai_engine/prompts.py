@@ -176,15 +176,21 @@ def _language_hints(files: list[FileDiff]) -> str:
     return f"\nLanguage-specific things to check:\n{lines}\n"
 
 
-def build_review_prompt(files: list[FileDiff], static_issues: list[Issue] | None = None) -> str:
+SUMMARY_FIELD = """- "change_summary": 1-2 short sentences describing what the change does
+  (new functions, changed behaviour), based only on the "+" and "-" lines. No judgement, no bugs.
+"""
+
+
+def build_review_prompt(files: list[FileDiff], static_issues: list[Issue] | None = None,
+                        with_summary: bool = False) -> str:
     hints = ""
     paths = {f.path for f in files}
     relevant = [i for i in (static_issues or []) if i.file in paths]
     if relevant:
         listed = "\n".join(f"- {i.file} line {i.line}: {i.description}" for i in relevant[:15])
         hints = (
-            "\nAutomated static analysis already flagged these (confirm them in your "
-            "analysis, then look for anything else it missed):\n" + listed + "\n"
+            "\nAutomated checks ALREADY REPORTED these problems. Do not list them again in "
+            "\"issues\"; spend your effort on problems they missed:\n" + listed + "\n"
         )
 
     return f"""Review this pull request change.
@@ -197,12 +203,13 @@ Lines marked "+" were ADDED and are the ones to review; unmarked lines are conte
 {hints}{_language_hints(files)}
 {CHECKLIST}
 Respond in JSON:
-- "analysis": brief reasoning notes, one short line per added line that could go wrong
-  (skip lines that are clearly fine; under 120 words).
+Every word you write costs time, so be brief.
+- "analysis": terse notes on the added lines that could go wrong (skip lines that are
+  clearly fine; under 60 words).
 - "issues": every real problem you found (file, line number from the left column,
   category, severity, description, suggestion).
   * line: the line where the problem happens (e.g. where the None value is used).
-  * description: 1-2 sentences saying WHAT goes wrong and WHEN, e.g.
+  * description: ONE sentence saying WHAT goes wrong and WHEN, e.g.
     "range(len(items) + 1) runs one index past the end, so items[i] raises IndexError
     on the last iteration." Never just "logic error".
   * severity:
@@ -210,8 +217,8 @@ Respond in JSON:
       high     = crash or wrong result in normal use;
       medium   = fails only in edge cases, or leaks resources;
       low      = style, readability or minor maintainability.
-  * suggestion: the concrete fix, with corrected code when it is short.
-"""
+  * suggestion: the concrete fix in one short sentence or one corrected line of code.
+{SUMMARY_FIELD if with_summary else ""}"""
 
 
 def build_summary_prompt(files: list[FileDiff]) -> str:

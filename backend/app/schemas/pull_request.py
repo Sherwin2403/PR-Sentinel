@@ -23,3 +23,5 @@ class PullRequestResponse(BaseModel):
     impact_analysis: dict
     security_analysis: dict
     ai_review: dict
+    dependency_analysis: dict
+    analysis_id: int | None = None   # id in the analysis history (None if it couldn't be saved)

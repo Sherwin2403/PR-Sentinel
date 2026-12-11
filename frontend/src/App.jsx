@@ -21,6 +21,8 @@ import {
 
 import AnalyzePR from './AnalyzePR'
 import AnalysisResults from './AnalysisResults'
+import HistoryPage from './HistoryPage'
+import { apiRequest } from './api'
 
 const samplePRs = [
   {
@@ -49,6 +51,12 @@ const samplePRs = [
   },
 ]
 
+function toOwnerRepo(value) {
+  const text = value.trim().replace(/\.git$/, '').replace(/\/+$/, '')
+  const match = text.match(/github\.com[/:]([^/\s]+\/[^/\s]+)/i)
+  return match ? match[1] : text
+}
+
 const navigation = [
   { label: 'Dashboard', icon: LayoutDashboard },
   { label: 'Analyze PR', icon: GitPullRequest },
@@ -62,6 +70,10 @@ function App() {
   const [analysisResult, setAnalysisResult] = useState(null)
   const [isAnalyzing, setIsAnalyzing] = useState(false)
   const [analysisError, setAnalysisError] = useState('')
+  // Which page the results were opened from ("Analyze PR" or "History"): drives
+  // the sidebar highlight and where the back button returns to.
+  const [resultsFrom, setResultsFrom] = useState('Analyze PR')
+  const [savedAt, setSavedAt] = useState(null)
 
   const riskClass = (risk) => {
     if (risk === 'High') return 'risk-high'
@@ -70,41 +82,44 @@ function App() {
   }
 
   const handleAnalyze = async (data) => {
-    setSelectedPR(data)
+    // The backend expects "owner/repository"; accept a pasted GitHub URL too.
+    const payload = {
+      ...data,
+      repository: toOwnerRepo(data.repository),
+      description: data.description?.trim() || null,
+    }
+
+    setSelectedPR(payload)
     setAnalysisResult(null)
     setAnalysisError('')
+    setSavedAt(null)
+    setResultsFrom('Analyze PR')
     setIsAnalyzing(true)
     setActivePage('Analysis Results')
 
     try {
-      const response = await fetch(
-        'http://127.0.0.1:8000/api/v1/pull-request/analyze',
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(data),
-        }
-      )
-
-      const result = await response.json()
-
-      if (!response.ok) {
-        throw new Error(
-          result.detail
-            ? JSON.stringify(result.detail)
-            : 'PR analysis failed.'
-        )
-      }
-
+      const result = await apiRequest('/api/v1/pull-request/analyze', {
+        method: 'POST',
+        body: payload,
+      })
       setAnalysisResult(result)
     } catch (error) {
       console.error('Analysis error:', error)
-      setAnalysisError(error.message || 'Unable to connect to the backend.')
+      setAnalysisError(error.message || 'PR analysis failed.')
     } finally {
       setIsAnalyzing(false)
     }
+  }
+
+  // A saved report from the History page: show it without re-running the analysis.
+  const openHistoryEntry = (entry) => {
+    setSelectedPR(entry.request)
+    setAnalysisResult(entry.result)
+    setAnalysisError('')
+    setIsAnalyzing(false)
+    setSavedAt(entry.created_at)
+    setResultsFrom('History')
+    setActivePage('Analysis Results')
   }
 
   const handleBackToDashboard = () => {
@@ -133,7 +148,7 @@ function App() {
               onClick={() => setActivePage(label)}
               className={`nav-item ${
                 activePage === label ||
-                (activePage === 'Analysis Results' && label === 'Analyze PR')
+                (activePage === 'Analysis Results' && label === resultsFrom)
                   ? 'active'
                   : ''
               }`}
@@ -407,32 +422,18 @@ function App() {
             result={analysisResult}
             loading={isAnalyzing}
             error={analysisError}
-            onBack={handleBackToDashboard}
+            savedAt={savedAt}
+            backLabel={resultsFrom === 'History' ? 'Back to History' : 'Back to Dashboard'}
+            onBack={() => setActivePage(resultsFrom === 'History' ? 'History' : 'Dashboard')}
           />
         )}
 
         {/* HISTORY PAGE */}
         {activePage === 'History' && (
-          <div className="placeholder-page">
-            <div className="placeholder-icon">
-              <History size={28} />
-            </div>
-
-            <h1>Analysis History</h1>
-
-            <p>
-              Your previous PR analysis reports will appear here.
-              History will be connected to the backend later.
-            </p>
-
-            <button
-              className="primary-button"
-              onClick={() => setActivePage('Analyze PR')}
-            >
-              <Plus size={17} />
-              Analyze a PR
-            </button>
-          </div>
+          <HistoryPage
+            onOpen={openHistoryEntry}
+            onNewAnalysis={() => setActivePage('Analyze PR')}
+          />
         )}
 
         {/* SETTINGS PAGE */}

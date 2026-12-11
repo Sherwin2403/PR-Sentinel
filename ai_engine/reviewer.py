@@ -14,7 +14,11 @@ static findings, and ``result["ai"]["status"]`` says what happened.
 from __future__ import annotations
 
 import ast
+import copy
+import hashlib
 import os
+import threading
+from collections import OrderedDict
 import re
 import time
 from pathlib import Path
@@ -26,7 +30,7 @@ from .diff_parser import DiffLine, FileDiff, Hunk, diff_stats, parse_diff
 from .languages import detect_language
 from .prompts import build_review_prompt, build_summary_prompt, split_into_chunks
 from .risk import SEVERITY_RANK, score_risk
-from .schemas import AIStatus, Issue, LLMReview, LLMSummary, ReviewResult
+from .schemas import AIStatus, Issue, LLMReview, LLMReviewWithSummary, LLMSummary, ReviewResult
 from .sources import iter_source_files
 from .static_checks import run_static_checks
 
@@ -179,11 +183,16 @@ def _ai_review(files: list[FileDiff], static_issues: list[Issue],
                         latency_ms=int((time.perf_counter() - start) * 1000),
                         chunks_reviewed=reviewed, chunks_total=len(chunks))
 
+    # One chunk (most PRs): ask for the summary in the same call, saving a round trip.
+    combined = len(chunks) == 1
+    schema = LLMReviewWithSummary if combined else LLMReview
     issues: list[Issue] = []
+    change_summary: str | None = None
     reviewed = valid = 0
     for chunk in selected:
         try:
-            review = _ask(build_review_prompt(chunk, static_issues), LLMReview, max_tokens=1024)
+            review = _ask(build_review_prompt(chunk, static_issues, with_summary=combined),
+                          schema, max_tokens=1024)
         except AIUnavailable as e:
             if reviewed == 0:
                 return [], None, status("unavailable", str(e))
@@ -192,6 +201,8 @@ def _ai_review(files: list[FileDiff], static_issues: list[Issue],
         if review is None:
             continue
         valid += 1
+        if combined and review.change_summary.strip():
+            change_summary = _first_sentences(review.change_summary)
         trust = _trust_ai()
         for r in review.issues:
             issue = _ground_ai_issue(r, chunk)
@@ -201,11 +212,12 @@ def _ai_review(files: list[FileDiff], static_issues: list[Issue],
                 issue.severity = AI_ONLY_MAX_SEVERITY
             issues.append(issue)
 
-    try:
-        summary = _ask(build_summary_prompt(files), LLMSummary, max_tokens=200)
-    except AIUnavailable:
-        summary = None
-    change_summary = _first_sentences(summary.change_summary) if summary else None
+    if not combined:
+        try:
+            summary = _ask(build_summary_prompt(files), LLMSummary, max_tokens=200)
+        except AIUnavailable:
+            summary = None
+        change_summary = _first_sentences(summary.change_summary) if summary else None
 
     if valid == 0:
         return [], change_summary, status("invalid_output", "model did not return valid JSON")
@@ -270,7 +282,7 @@ def _build_summary(change_summary: str | None, changes: dict, issues: list[Issue
 
 def _review(files: list[FileDiff], use_ai: bool, max_chunks: int = MAX_AI_CHUNKS,
             scan: bool = False) -> dict:
-    changes = diff_stats(files)
+    changes = diff_stats(files, include_lines=not scan)   # whole-folder scans: stats only
     static_issues = run_static_checks(files)
 
     if use_ai and any(f.reviewable for f in files):
@@ -278,7 +290,9 @@ def _review(files: list[FileDiff], use_ai: bool, max_chunks: int = MAX_AI_CHUNKS
     else:
         ai_issues, change_summary = [], None
         ai_status = AIStatus(model=model.active_model(), status="skipped",
-                             detail="AI disabled" if not use_ai else "no added lines to review")
+                             detail="AI disabled" if not use_ai else
+                             "nothing for the AI to review: no added code (documentation, "
+                             "generated and binary files are skipped)")
 
     issues = _merge(static_issues, ai_issues)
     score, level, factors = score_risk(issues, changes, include_size=not scan)
@@ -294,17 +308,49 @@ def _review(files: list[FileDiff], use_ai: bool, max_chunks: int = MAX_AI_CHUNKS
     ).model_dump()
 
 
+# Reviewing the same diff twice (re-running a demo, a retried request) returns the
+# stored result instead of waiting for the model again. PR_SENTINEL_CACHE_SIZE=0 turns it off.
+CACHE_SIZE = int(os.getenv("PR_SENTINEL_CACHE_SIZE", "64"))
+_cache: OrderedDict[str, dict] = OrderedDict()
+_cache_lock = threading.Lock()
+
+
+def clear_cache() -> None:
+    with _cache_lock:
+        _cache.clear()
+
+
+def _cache_key(diff: str, use_ai: bool, filename: str | None) -> str:
+    raw = "\0".join([model.active_model(), str(use_ai), filename or "", diff])
+    return hashlib.sha256(raw.encode("utf-8", "surrogatepass")).hexdigest()
+
+
 def review_code(diff: str, use_ai: bool = True, filename: str | None = None) -> dict:
     """Review a unified diff (git, SVN, plain diff -u). Plain source code is accepted too;
     pass ``filename`` so its language is known (e.g. "payroll.cbl")."""
     if not diff or not diff.strip():
         raise ValueError("Empty code diff")
+
+    key = _cache_key(diff, use_ai, filename)
+    with _cache_lock:
+        if key in _cache:
+            _cache.move_to_end(key)
+            return copy.deepcopy(_cache[key])
+
     files = [] if filename else parse_diff(diff)
     # Only treat it as a diff if it really contains changes (a shell script with a
     # `diff a b` line is still just a shell script).
     if not any(f.hunks or f.is_binary or f.is_renamed for f in files):
         files = _as_new_file(diff, filename)
-    return _review(files, use_ai)
+    result = _review(files, use_ai)
+
+    # Keep only complete results: if Ollama was down, the next try should ask it again.
+    if CACHE_SIZE > 0 and result["ai"]["status"] in ("ok", "skipped"):
+        with _cache_lock:
+            _cache[key] = copy.deepcopy(result)
+            while len(_cache) > CACHE_SIZE:
+                _cache.popitem(last=False)
+    return result
 
 
 def scan_path(root: str | Path, use_ai: bool = False, max_files: int = 2000,

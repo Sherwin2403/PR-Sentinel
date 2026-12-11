@@ -8,7 +8,6 @@ import {
   GitBranch,
   Info,
   Sparkles,
-  Upload,
 } from 'lucide-react'
 
 function AnalyzePR({ onBack, onAnalyze }) {
@@ -106,7 +105,7 @@ function AnalyzePR({ onBack, onAnalyze }) {
               </label>
               <input
                 type="number"
-                min="0"
+                min="1"
                 placeholder="e.g. 42"
                 value={form.pr_number}
                 onChange={(e) => updateField('pr_number', e.target.value)}

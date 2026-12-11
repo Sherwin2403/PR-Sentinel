@@ -16,7 +16,9 @@ import os
 import subprocess
 from pathlib import Path
 
-from .languages import detect_language, is_generated
+from .languages import CONFIG_LANGUAGES, DOC_LANGUAGES, detect_language, is_generated
+
+NON_CODE = {"unknown"} | DOC_LANGUAGES | CONFIG_LANGUAGES
 
 ENCODINGS = ("utf-8", "utf-8-sig", "cp1252", "latin-1")   # latin-1 never fails
 SKIP_DIRS = {".git", ".svn", ".hg", "node_modules", ".venv", "venv", "env", "__pycache__",
@@ -75,7 +77,9 @@ def iter_source_files(root: str | Path, max_files: int = 2000):
         for name in sorted(filenames):
             path = Path(dirpath) / name
             rel = path.relative_to(root).as_posix()
-            if detect_language(rel) == "unknown" or is_generated(rel, patterns):
+            language = detect_language(rel)
+            # Scans audit code: skip docs and config (they'd mostly add noise to a baseline).
+            if language in NON_CODE or is_generated(rel, patterns):
                 continue
             if any(fnmatch.fnmatch(rel, p) for p in patterns):
                 continue

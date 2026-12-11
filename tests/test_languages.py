@@ -31,7 +31,8 @@ def rule_ids(lang, lines, idx=0):
     ("app/main.py", "python"), ("web/App.tsx", "typescript"), ("src/Main.java", "java"),
     ("lib/util.c", "c"), ("cmd/main.go", "go"), ("PAYROLL.CBL", "cobol"), ("calc.f90", "fortran"),
     ("frmMain.frm", "vb"), ("export.pl", "perl"), ("deploy.sh", "shell"), ("Makefile", "make"),
-    ("notes.txt", "unknown"),
+    ("notes.txt", "text"), ("docs/README (1).md", "markdown"), ("chunks.json", "json"),
+    ("deploy/values.yml", "yaml"), (".env", "dotenv"), ("web.config", "xml"), ("data.bin", "unknown"),
 ])
 def test_detect_language(path, lang):
     assert detect_language(path) == lang
@@ -289,7 +290,7 @@ def test_ai_review_is_capped_and_reports_partial_coverage(monkeypatch):
 
     def fake(prompt, schema=None, seed=42, max_tokens=0):
         calls.append(prompt)
-        if "change_summary" in json.dumps(schema):
+        if "issues" not in schema.get("properties", {}):
             return json.dumps({"change_summary": "Adds modules."})
         return json.dumps({"analysis": "ok", "issues": []})
 
@@ -304,7 +305,7 @@ def test_riskiest_chunk_is_reviewed_first(monkeypatch):
     seen = []
 
     def fake(prompt, schema=None, seed=42, max_tokens=0):
-        if "change_summary" not in json.dumps(schema):
+        if "issues" in schema.get("properties", {}):
             seen.append(prompt)
         return json.dumps({"analysis": "", "issues": [], "change_summary": "x"})
 
@@ -366,3 +367,91 @@ def test_short_circuit_guard():
     assert hunk_rules(["        return bool(a and b) and len(a) / min(len(a), len(b))"]) == []
     assert "unguarded-division" not in py_rules("def f(a, b):\n    return b and a / b")
     assert "unguarded-division" in py_rules("def f(a, b):\n    return a and a / b")
+
+
+
+# ------------------------------------------------------------ speed: fewer model calls
+
+def test_small_diff_needs_one_model_call(monkeypatch):
+    calls = []
+
+    def fake(prompt, schema=None, seed=42, max_tokens=0):
+        calls.append(schema)
+        return json.dumps({"analysis": "", "issues": [], "change_summary": "Adds ratio()."})
+
+    monkeypatch.setattr(model, "generate_response", fake)
+    result = reviewer.review_code(sample("zero_division.diff"))
+    assert len(calls) == 1 and "change_summary" in calls[0]["properties"]
+    assert result["summary"].startswith("Adds ratio().")
+
+
+def test_same_diff_is_answered_from_cache(monkeypatch):
+    calls = []
+
+    def fake(prompt, schema=None, seed=42, max_tokens=0):
+        calls.append(1)
+        return json.dumps({"analysis": "", "issues": [], "change_summary": "x"})
+
+    monkeypatch.setattr(model, "generate_response", fake)
+    first = reviewer.review_code(sample("zero_division.diff"))
+    first["issues"].clear()                      # callers can't corrupt the cache
+    second = reviewer.review_code(sample("zero_division.diff"))
+    assert len(calls) == 1 and second["issues"]
+
+
+def test_failed_ai_result_is_not_cached(monkeypatch):
+    def down(*a, **k):
+        raise ConnectionError("Ollama is not running")
+
+    monkeypatch.setattr(model, "generate_response", down)
+    reviewer.review_code(sample("zero_division.diff"))
+    monkeypatch.setattr(model, "generate_response",
+                        lambda *a, **k: json.dumps({"analysis": "", "issues": [], "change_summary": "x"}))
+    assert reviewer.review_code(sample("zero_division.diff"))["ai"]["status"] == "ok"
+
+
+def test_rule_findings_are_not_requested_again_from_the_ai():
+    from ai_engine.prompts import build_review_prompt
+    files = parse_diff(sample("zero_division.diff"))
+    prompt = build_review_prompt(files, reviewer.run_static_checks(files))
+    assert "Do not list them again" in prompt
+
+
+# ------------------------------------------------------------ docs, config and the diff view
+
+def test_docs_skip_the_ai_but_still_get_rule_checks(monkeypatch):
+    calls = []
+    monkeypatch.setattr(model, "generate_response", lambda *a, **k: calls.append(1))
+    diff = ("diff --git a/README (1).md b/README (1).md\nnew file mode 100644\n--- /dev/null\n"
+            "+++ b/README (1).md\t\n@@ -0,0 +1,2 @@\n+# Setup\n+password = \"hunter2xyz\"\n")
+    result = reviewer.review_code(diff)
+    assert calls == [] and result["ai"]["status"] == "skipped"
+    assert result["changes"]["files"][0]["path"] == "README (1).md"
+    assert result["changes"]["files"][0]["language"] == "markdown"
+    assert [i["rule"] for i in result["issues"]] == ["hardcoded-secret"]
+
+
+def test_config_files_are_still_reviewed_by_the_ai():
+    files = parse_diff("--- a/app.yml\n+++ b/app.yml\n@@ -1 +1 @@\n-debug: false\n+debug: true\n")
+    assert files[0].language == "yaml" and files[0].reviewable
+
+
+def test_review_returns_each_files_changed_lines_for_display():
+    result = reviewer.review_code(sample("legacy_svn_cobol_vb.diff"), use_ai=False)
+    vb = result["changes"]["files"][1]
+    lines = vb["hunks"][0]["lines"]
+    assert lines[0] == {"kind": "context", "old": 88, "new": 88, "text": "Private Sub cmdSearch_Click()"}
+    assert lines[1]["kind"] == "added" and lines[1]["old"] is None and lines[1]["new"] == 89
+    assert lines[-1] == {"kind": "context", "old": 89, "new": 94, "text": "End Sub"}
+    assert vb["lines_truncated"] == 0
+
+
+def test_removed_lines_keep_their_old_line_numbers():
+    files = parse_diff("--- a/m.py\n+++ b/m.py\n@@ -10,3 +10,2 @@\n a = 1\n-b = 2\n c = 3\n")
+    assert [(l.kind, l.old_lineno, l.new_lineno) for l in files[0].hunks[0].lines] == [
+        ("context", 10, 10), ("removed", 11, None), ("context", 12, 11)]
+
+
+def test_scans_do_not_return_line_views():
+    result = reviewer.scan_path(SAMPLES / "legacy_app")
+    assert all("hunks" not in f for f in result["changes"]["files"])
